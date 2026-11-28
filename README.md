@@ -11,7 +11,7 @@ Os scripts `db:init` e `user:create` são da versão anterior e esperam `passwor
 O projeto inclui uma Function para a API e regras para as rotas do frontend. A publicação precisa ser testada na Vercel após o deploy; executar os passos abaixo não copia dados do banco local.
 
 1. Prepare **somente um banco Neon novo e vazio**. No terminal do projeto, execute:
-
+ 
    ```bash
    npm run db:prepare-empty
    ```
