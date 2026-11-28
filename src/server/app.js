@@ -8,6 +8,7 @@ import helmet from 'helmet'
 import { validateLoginInput } from './auth-utils.js'
 import { createClientsRouter } from './clients.js'
 import { createCatalogRouter } from './catalog.js'
+import { createIngredientsRouter } from './ingredients.js'
 import { localOnly } from './local-only.js'
 import { createMenusRouter } from './menus.js'
 import { hashPassword, verifyPassword } from './passwords.js'
@@ -215,8 +216,19 @@ export function createApp({ pool, sessionStore, sessionSecret, allowedOrigins = 
   app.use('/api/users', localOrProduction, requireUser, createUsersRouter(pool, fingerprintPassword))
   app.use('/api/menus', localOrProduction, requireUser, createMenusRouter(pool))
   app.use('/api/products', localOrProduction, requireUser, createProductsRouter(pool))
+  app.use('/api/ingredients', localOrProduction, requireUser, createIngredientsRouter(pool))
+  app.get('/api/measurement-units', localOrProduction, requireUser, async (req, res, next) => {
+    try {
+      const result = await pool.query('SELECT id::text AS id, name FROM measurement_unit WHERE deleted_at IS NULL ORDER BY name, id')
+      res.json({ measurement_units: result.rows })
+    } catch (error) { next(error) }
+  })
   app.use('/api/categories', localOrProduction, requireUser, createCatalogRouter(pool, {
     table: 'categories', singular: 'category', plural: 'categories', subject: 'da categoria', notFound: 'Categoria não encontrada.',
+    nameMax: 100, statusColumn: 'is_active',
+  }))
+  app.use('/api/brands', localOrProduction, requireUser, createCatalogRouter(pool, {
+    table: 'brands', singular: 'brand', plural: 'brands', subject: 'da marca', notFound: 'Marca não encontrada.',
     nameMax: 100, statusColumn: 'is_active',
   }))
   app.use('/api/clients', localOrProduction, (req, res, next) => {

@@ -103,6 +103,8 @@ async function signOut() {
             <div class="side-menu-submenu">
               <RouterLink :to="{ name: 'products' }" @click="closeMenu">Cadastro</RouterLink>
               <RouterLink :to="{ name: 'product-categories' }" @click="closeMenu">Categorias</RouterLink>
+              <RouterLink :to="{ name: 'product-brands' }" @click="closeMenu">Marcas</RouterLink>
+              <RouterLink :to="{ name: 'ingredients' }" @click="closeMenu">Ingredientes</RouterLink>
               <RouterLink :to="{ name: 'product-menus' }" @click="closeMenu">Menus</RouterLink>
             </div>
           </details>

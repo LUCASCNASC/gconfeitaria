@@ -12,6 +12,7 @@ import CatalogListView from './views/CatalogListView.vue'
 import CatalogFormView from './views/CatalogFormView.vue'
 import ProductsView from './views/ProductsView.vue'
 import ProductFormView from './views/ProductFormView.vue'
+import IngredientFormView from './views/IngredientFormView.vue'
 import { authError, getCurrentUser } from './services/auth.js'
 import { restoreRedirect } from './services/redirect.js'
 import './style.css'
@@ -32,6 +33,19 @@ const categoryConfig = {
   empty: 'Nenhuma categoria cadastrada.', created: 'Categoria cadastrada com sucesso.',
   edited: 'Categoria editada com sucesso.', deleted: 'Categoria excluída com sucesso.',
 }
+const brandConfig = {
+  api: '/api/brands', key: 'brand', collection: 'brands',
+  listRoute: 'product-brands', createRoute: 'brand-create', editRoute: 'brand-edit',
+  title: 'Marcas', singular: 'marca', plural: 'marcas', article: 'a', nameMax: 100,
+  empty: 'Nenhuma marca cadastrada.', created: 'Marca cadastrada com sucesso.',
+  edited: 'Marca editada com sucesso.', deleted: 'Marca excluída com sucesso.',
+}
+const ingredientConfig = {
+  api: '/api/ingredients', key: 'ingredient', collection: 'ingredients',
+  listRoute: 'ingredients', createRoute: 'ingredient-create', editRoute: 'ingredient-edit',
+  title: 'Ingredientes', singular: 'ingrediente', plural: 'ingredientes', article: 'o',
+  empty: 'Nenhum ingrediente cadastrado.', measurementUnit: true,
+}
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -50,6 +64,12 @@ const router = createRouter({
     { path: '/produtos/categorias', name: 'product-categories', component: CatalogListView, props: { config: categoryConfig }, meta: { requiresAuth: true } },
     { path: '/produtos/categorias/novo', name: 'category-create', component: CatalogFormView, props: { config: categoryConfig }, meta: { requiresAuth: true } },
     { path: '/produtos/categorias/:id/editar', name: 'category-edit', component: CatalogFormView, props: { config: categoryConfig }, meta: { requiresAuth: true } },
+    { path: '/produtos/marcas', name: 'product-brands', component: CatalogListView, props: { config: brandConfig }, meta: { requiresAuth: true } },
+    { path: '/produtos/marcas/novo', name: 'brand-create', component: CatalogFormView, props: { config: brandConfig }, meta: { requiresAuth: true } },
+    { path: '/produtos/marcas/:id/editar', name: 'brand-edit', component: CatalogFormView, props: { config: brandConfig }, meta: { requiresAuth: true } },
+    { path: '/produtos/ingredientes', name: 'ingredients', component: CatalogListView, props: { config: ingredientConfig }, meta: { requiresAuth: true } },
+    { path: '/produtos/ingredientes/novo', name: 'ingredient-create', component: IngredientFormView, meta: { requiresAuth: true } },
+    { path: '/produtos/ingredientes/:id/editar', name: 'ingredient-edit', component: IngredientFormView, meta: { requiresAuth: true } },
     { path: '/produtos/menus', name: 'product-menus', component: CatalogListView, props: { config: menuConfig }, meta: { requiresAuth: true } },
     { path: '/produtos/menus/novo', name: 'menu-create', component: CatalogFormView, props: { config: menuConfig }, meta: { requiresAuth: true } },
     { path: '/produtos/menus/:id/editar', name: 'menu-edit', component: CatalogFormView, props: { config: menuConfig }, meta: { requiresAuth: true } },
