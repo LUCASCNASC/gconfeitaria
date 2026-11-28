@@ -59,16 +59,18 @@ onBeforeUnmount(() => { loadVersion++ })
       <template v-else>
         <div class="grid-scroll" tabindex="0" role="region" :aria-label="`Lista de ${config.plural}`">
           <table class="users-grid clients-grid">
-            <thead><tr><th scope="col">Nome</th><th scope="col">Descrição</th><th scope="col">Data de criação</th><th scope="col">Ativo</th><th scope="col">Ações</th></tr></thead>
+            <thead><tr><th scope="col">Nome</th><th scope="col">Descrição</th><th v-if="config.measurementUnit" scope="col">Unidade de medida</th><th v-if="!config.measurementUnit" scope="col">Data de criação</th><th scope="col">Ativo</th><th v-if="config.measurementUnit" scope="col">Data de criação</th><th scope="col">Ações</th></tr></thead>
             <tbody>
               <tr v-for="item in visibleItems" :key="item.id">
                 <td :title="item.name">{{ item.name }}</td>
                 <td :title="item.description">{{ item.description || '—' }}</td>
-                <td>{{ new Date(item.created_at).toLocaleDateString('pt-BR') }}</td>
+                <td v-if="config.measurementUnit">{{ item.measurement_unit_name }}</td>
+                <td v-if="!config.measurementUnit">{{ new Date(item.created_at).toLocaleDateString('pt-BR') }}</td>
                 <td><span class="user-status" :class="{ 'user-status-inactive': !item.is_active }">{{ item.is_active ? 'Ativo' : 'Desativado' }}</span></td>
+                <td v-if="config.measurementUnit">{{ new Date(item.created_at).toLocaleDateString('pt-BR') }}</td>
                 <td><RouterLink class="edit-user-link" :to="{ name: config.editRoute, params: { id: item.id }, query: { pagina: page } }" :aria-label="`Editar ${item.name}`">Editar</RouterLink></td>
               </tr>
-              <tr v-if="items.length === 0"><td colspan="5" class="grid-empty">{{ config.empty }}</td></tr>
+              <tr v-if="items.length === 0"><td :colspan="config.measurementUnit ? 6 : 5" class="grid-empty">{{ config.empty }}</td></tr>
             </tbody>
           </table>
         </div>
