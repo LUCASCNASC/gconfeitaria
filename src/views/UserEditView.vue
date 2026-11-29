@@ -22,6 +22,7 @@ const deleteError = ref('')
 const error = ref('')
 let loadVersion = 0
 const ownAccount = computed(() => user.value && user.value.id === authUser.value?.id)
+const canChangePassword = computed(() => ownAccount.value || authUser.value?.role === 'ADMIN')
 const listLocation = computed(() => authUser.value?.role === 'ADMIN'
   ? { name: 'users', query: { pagina: route.query.pagina || 1 } }
   : { name: 'dashboard' })
@@ -60,9 +61,17 @@ async function loadUser() {
 
 async function saveUser() {
   error.value = ''
-  if (ownAccount.value && passwordForm.password !== passwordForm.confirm_password) {
-    error.value = 'As senhas não coincidem.'
-    return
+  const passwordProvided = passwordForm.password !== '' || passwordForm.confirm_password !== ''
+  if (canChangePassword.value && passwordProvided) {
+    if (passwordForm.password !== passwordForm.confirm_password) {
+      error.value = 'As senhas não coincidem.'
+      return
+    }
+    if (passwordForm.password.trim().length === 0 || Array.from(passwordForm.password).length < 12 ||
+        Array.from(passwordForm.password).length > 255) {
+      error.value = 'A senha deve ter entre 12 e 255 caracteres e não pode conter apenas espaços.'
+      return
+    }
   }
   submitting.value = true
   try {
@@ -72,8 +81,15 @@ async function saveUser() {
       Object.assign(passwordForm, { password: '', confirm_password: '' })
       userNotice.value = 'Senha alterada com sucesso.'
     } else {
-      await request(path, { method: 'PUT', body: JSON.stringify(form) })
-      userNotice.value = 'Usuário editado com sucesso.'
+      await request(path, {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...form,
+          ...(passwordProvided ? passwordForm : {}),
+        }),
+      })
+      if (passwordProvided) Object.assign(passwordForm, { password: '', confirm_password: '' })
+      userNotice.value = passwordProvided ? 'Usuário editado e senha alterada com sucesso.' : 'Usuário editado com sucesso.'
     }
     markSaved()
     submitting.value = false
@@ -141,12 +157,12 @@ watch(() => route.params.id, loadUser, { immediate: true })
           <input id="edit-active" v-model="form.is_active" type="checkbox" :disabled="ownAccount" />
           Usuário ativo
         </label>
-        <template v-if="ownAccount">
+        <template v-if="canChangePassword">
           <label for="edit-password">Nova senha</label>
-          <input id="edit-password" v-model="passwordForm.password" type="password" autocomplete="new-password" minlength="12" maxlength="255" required />
+          <input id="edit-password" v-model="passwordForm.password" type="password" autocomplete="new-password" minlength="12" maxlength="255" :required="ownAccount" />
           <label for="edit-confirm-password">Confirmar nova senha</label>
-          <input id="edit-confirm-password" v-model="passwordForm.confirm_password" type="password" autocomplete="new-password" maxlength="255" required />
-          <p class="prototype-note">A nova senha deve ter pelo menos 12 caracteres.</p>
+          <input id="edit-confirm-password" v-model="passwordForm.confirm_password" type="password" autocomplete="new-password" maxlength="255" :required="ownAccount" />
+          <p class="prototype-note">{{ ownAccount ? 'A nova senha deve ter pelo menos 12 caracteres.' : 'Deixe em branco para manter a senha atual. Uma nova senha deve ter pelo menos 12 caracteres.' }}</p>
         </template>
         <button class="primary-button" :class="{ 'complete-button': !ownAccount }" type="submit" :disabled="submitting || (!ownAccount && types.length === 0)">{{ submitting ? 'Salvando...' : ownAccount ? 'Alterar senha' : 'Concluir edição' }}</button>
         <button v-if="!ownAccount && authUser?.role === 'ADMIN'" class="delete-user-button" type="button" :disabled="submitting" @click="openDeleteDialog">Deletar usuário</button>
