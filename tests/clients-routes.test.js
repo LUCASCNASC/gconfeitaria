@@ -38,8 +38,31 @@ test('clientes e opções exigem autenticação', async () => {
   assert.equal((await request(app).delete('/api/clients/1')).status, 401)
 })
 
-test('somente ADMIN pode consultar ou alterar clientes', async () => {
-  const agent = await login(setup(async () => { throw new Error('Usuário comum não deve acessar dados de clientes') }, 'ATENDENTE'))
+test('ATENDENTE pode consultar e executar o CRUD de clientes', async () => {
+  const calls = []
+  const agent = await login(setup(async (sql) => {
+    calls.push(sql)
+    if (sql.startsWith('SELECT id FROM sex')) return { rows: [{ id: '1' }] }
+    if (sql.startsWith('SELECT id FROM clients')) return { rows: [{ id: '5' }] }
+    if (sql.startsWith('INSERT INTO clients')) return { rows: [{ id: '5' }] }
+    if (sql.startsWith('SELECT c.id')) return { rows: [{ id: '5', addresses: [] }] }
+    if (sql.startsWith('UPDATE clients SET deleted_at')) return { rows: [{ id: '5' }] }
+    return { rows: [] }
+  }, 'ATENDENTE'))
+  const responses = [
+    await agent.get('/api/clients'),
+    await agent.get('/api/clients/1'),
+    await agent.post('/api/clients').send(input),
+    await agent.put('/api/clients/5').send({ name: 'Alterado' }),
+    await agent.delete('/api/clients/5'),
+  ]
+  assert.deepEqual(responses.map((response) => response.status), [200, 200, 201, 200, 204])
+  assert.ok(calls.some((sql) => sql.startsWith('INSERT INTO clients')))
+  assert.ok(calls.some((sql) => sql.startsWith('UPDATE clients SET name')))
+})
+
+test('outros tipos autenticados não podem consultar ou alterar clientes', async () => {
+  const agent = await login(setup(async () => { throw new Error('Usuário não autorizado não deve acessar clientes') }, 'CONFEITEIRO'))
   const responses = [
     await agent.get('/api/clients'),
     await agent.get('/api/clients/1'),

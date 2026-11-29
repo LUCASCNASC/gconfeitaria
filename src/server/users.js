@@ -31,6 +31,10 @@ function validateEditableUser(body, required) {
   if ((required || body.is_active !== undefined) && typeof body.is_active !== 'boolean') {
     return 'O campo is_active deve ser verdadeiro ou falso.'
   }
+  if (body.password !== undefined || body.confirm_password !== undefined) {
+    const passwordError = validatePassword(body.password, body.confirm_password)
+    if (passwordError) return passwordError
+  }
   return null
 }
 
@@ -123,7 +127,7 @@ export function createUsersRouter(pool, fingerprintPassword) {
     if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       return res.status(400).json({ error: 'Informe os dados do usuário.' })
     }
-    const fullUpdate = ['name', 'username', 'password'].some((field) => Object.hasOwn(req.body, field))
+    const fullUpdate = ['name', 'username'].some((field) => Object.hasOwn(req.body, field))
     const error = fullUpdate
       ? validateUser(req.body, true) || validatePassword(req.body.password, req.body.confirm_password)
       : validateEditableUser(req.body, true)
@@ -145,14 +149,16 @@ export function createUsersRouter(pool, fingerprintPassword) {
           [name.trim(), username.trim(), email.trim(), passwordHash, role, is_active, req.params.id],
         )
       } else {
+        const passwordHash = req.body.password === undefined ? null : await hashPassword(req.body.password)
         result = await pool.query(
           `WITH selected_type AS (SELECT id FROM user_types WHERE id = $2 AND deleted_at IS NULL FOR SHARE),
            updated AS (
-             UPDATE users SET email = $1, user_type = selected_type.id, is_active = $3, updated_at = NOW()
+             UPDATE users SET email = $1, user_type = selected_type.id, is_active = $3, updated_at = NOW(),
+               password = COALESCE($5, password)
              FROM selected_type WHERE users.id = $4 AND users.deleted_at IS NULL RETURNING users.*
            )
            SELECT ${userFields} FROM updated u JOIN user_types t ON t.id = u.user_type`,
-          [email.trim(), role, is_active, req.params.id],
+          [email.trim(), role, is_active, req.params.id, passwordHash],
         )
       }
       if (!result.rows[0]) {
@@ -169,7 +175,8 @@ export function createUsersRouter(pool, fingerprintPassword) {
 
   router.patch('/:id/password', async (req, res, next) => {
     if (!validateId(req.params.id)) return res.status(400).json({ error: 'ID inválido.' })
-    if (!isOwnUser(req)) return res.status(403).json({ error: 'Você só pode alterar sua própria senha.' })
+    const ownUser = isOwnUser(req)
+    if (!ownUser && req.user.role !== 'ADMIN') return res.status(403).json({ error: 'Acesso restrito a administradores.' })
     const error = validatePassword(req.body?.password, req.body?.confirm_password)
     if (error) return res.status(400).json({ error })
 
@@ -177,11 +184,11 @@ export function createUsersRouter(pool, fingerprintPassword) {
       const passwordHash = await hashPassword(req.body.password)
       const result = await pool.query(
         `UPDATE users SET password = $1, updated_at = NOW()
-         WHERE id = $2 AND is_active = true AND deleted_at IS NULL RETURNING id`,
-        [passwordHash, req.params.id],
+         WHERE id = $2 AND deleted_at IS NULL AND ($3 = false OR is_active = true) RETURNING id`,
+        [passwordHash, req.params.id, ownUser],
       )
       if (!result.rows[0]) return res.status(404).json({ error: 'Usuário não encontrado ou inativo.' })
-      req.session.passwordFingerprint = fingerprintPassword(passwordHash)
+      if (ownUser) req.session.passwordFingerprint = fingerprintPassword(passwordHash)
       res.status(204).end()
     } catch (error) {
       next(error)

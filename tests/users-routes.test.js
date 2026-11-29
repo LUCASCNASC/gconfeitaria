@@ -141,8 +141,9 @@ test('PATCH retorna 404 quando o usuário não existe ou foi excluído', async (
 test('PUT edita e-mail, tipo e status sem modificar nome, usuário ou senha', async () => {
   const app = createTestApp(async (sql, params) => {
     assert.match(sql, /SET email = \$1, user_type = selected_type.id, is_active = \$3/)
-    assert.doesNotMatch(sql, /\bpassword\b/)
-    assert.deepEqual(params, ['novo@example.test', '1', false, '1'])
+    assert.match(sql, /password = COALESCE\(\$5, password\)/)
+    assert.equal(params[4], null)
+    assert.deepEqual(params.slice(0, 4), ['novo@example.test', '1', false, '1'])
     return { rows: [{ id: '1', email: 'novo@example.test', role: 'GERENTE', is_active: false }] }
   })
   const client = await authenticatedClient(app)
@@ -151,6 +152,30 @@ test('PUT edita e-mail, tipo e status sem modificar nome, usuário ou senha', as
   assert.equal(response.body.user.is_active, false)
   assert.equal((await client.put('/api/users/1').send({ email: 'novo@example.test', role: '', is_active: false })).status, 400)
   assert.equal((await client.put('/api/users/1').send({ email: 'novo@example.test', role: '1' })).status, 400)
+})
+
+test('ADMIN pode alterar a senha de outro usuário junto com os dados do perfil', async () => {
+  const app = createTestApp(async (sql, params) => {
+    assert.match(sql, /password = COALESCE\(\$5, password\)/)
+    assert.equal(params[3], '8')
+    assert.equal(await verifyPassword('nova-senha-segura', params[4]), true)
+    return { rows: [{ id: '8', email: params[0] }] }
+  })
+  const client = await authenticatedClient(app)
+  assert.equal((await client.put('/api/users/8').send({
+    email: 'novo@example.test', role: '2', is_active: true,
+    password: 'nova-senha-segura', confirm_password: 'outra-senha-segura',
+  })).status, 400)
+  assert.equal((await client.put('/api/users/8').send({
+    email: 'novo@example.test', role: '2', is_active: true,
+    password: 'curta', confirm_password: 'curta',
+  })).status, 400)
+  const response = await client.put('/api/users/8').send({
+    email: 'novo@example.test', role: '2', is_active: true,
+    password: 'nova-senha-segura', confirm_password: 'nova-senha-segura',
+  })
+  assert.equal(response.status, 200)
+  assert.equal(response.body.user.password, undefined)
 })
 
 test('usuário autenticado pode visualizar, mas não alterar outros dados ou excluir a própria conta', async () => {
@@ -171,12 +196,13 @@ test('usuário autenticado pode visualizar, mas não alterar outros dados ou exc
 test('usuário altera somente a própria senha com confirmação exata', async () => {
   const app = createTestApp(async (sql, params) => {
     assert.match(sql, /SET password = \$1, updated_at = NOW\(\)/)
-    assert.match(sql, /is_active = true AND deleted_at IS NULL/)
+    assert.match(sql, /deleted_at IS NULL AND \(\$3 = false OR is_active = true\)/)
     assert.match(sql, /RETURNING id/)
     assert.equal(params[1], '7')
+    assert.equal(params[2], true)
     assert.equal(await verifyPassword(' Nova senha segura ', params[0]), true)
     return { rows: [{ id: '7' }] }
-  })
+  }, { role: 'ATENDENTE', active: true })
   const client = await authenticatedClient(app)
   const body = { password: ' Nova senha segura ', confirm_password: ' Nova senha segura ' }
   assert.equal((await client.patch('/api/users/8/password').send(body)).status, 403)
@@ -188,6 +214,26 @@ test('usuário altera somente a própria senha com confirmação exata', async (
   const response = await client.patch('/api/users/7/password').send(body)
   assert.equal(response.status, 204)
   assert.equal(response.text, '')
+})
+
+test('ADMIN pode redefinir a senha de outro usuário e mantém a própria sessão', async () => {
+  const state = { role: 'ADMIN', active: true, passwordHash: testPasswordHash }
+  const app = createTestApp(async (sql, params) => {
+    if (sql.startsWith('UPDATE users SET password')) {
+      assert.equal(params[1], '8')
+      assert.equal(params[2], false)
+      assert.equal(await verifyPassword('senha-administrativa-segura', params[0]), true)
+      return { rows: [{ id: '8' }] }
+    }
+    return { rows: [{ id: '7', username: 'maria' }] }
+  }, state)
+  const client = await authenticatedClient(app)
+  const response = await client.patch('/api/users/8/password').send({
+    password: 'senha-administrativa-segura',
+    confirm_password: 'senha-administrativa-segura',
+  })
+  assert.equal(response.status, 204)
+  assert.equal((await client.get('/api/users/7')).status, 200)
 })
 
 test('usuário inativo ou excluído não altera a própria senha', async () => {

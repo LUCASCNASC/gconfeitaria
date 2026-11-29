@@ -92,7 +92,7 @@ async function signOut() {
           <RouterLink :to="{ name: 'dashboard' }" @click="closeMenu">
             <span aria-hidden="true">⌂</span> Dashboard
           </RouterLink>
-          <RouterLink v-if="authUser?.role === 'ADMIN'" :to="{ name: 'clients' }" @click="closeMenu">
+          <RouterLink v-if="['ADMIN', 'ATENDENTE'].includes(authUser?.role)" :to="{ name: 'clients' }" @click="closeMenu">
             <span aria-hidden="true">♙</span> Clientes
           </RouterLink>
           <RouterLink v-if="authUser?.role === 'ADMIN'" :to="{ name: 'users' }" @click="closeMenu">

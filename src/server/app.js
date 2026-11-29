@@ -213,6 +213,13 @@ export function createApp({ pool, sessionStore, sessionSecret, allowedOrigins = 
     next()
   }
 
+  function requireClientAccess(req, res, next) {
+    if (!['ADMIN', 'ATENDENTE'].includes(req.user.role)) {
+      return res.status(403).json({ error: 'Acesso restrito a administradores e atendentes.' })
+    }
+    next()
+  }
+
   app.use('/api/users', localOrProduction, requireUser, createUsersRouter(pool, fingerprintPassword))
   app.use('/api/menus', localOrProduction, requireUser, createMenusRouter(pool))
   app.use('/api/products', localOrProduction, requireUser, createProductsRouter(pool))
@@ -234,7 +241,7 @@ export function createApp({ pool, sessionStore, sessionSecret, allowedOrigins = 
   app.use('/api/clients', localOrProduction, (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     next()
-  }, requireUser, requireAdmin, createClientsRouter(pool))
+  }, requireUser, requireClientAccess, createClientsRouter(pool))
 
   for (const [route, table] of [['sex', 'sex'], ['sexual-orientations', 'sexual_orientation']]) {
     app.get(`/api/${route}`, localOrProduction, requireUser, async (req, res, next) => {

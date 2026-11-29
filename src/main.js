@@ -55,9 +55,9 @@ const router = createRouter({
     { path: '/usuarios', name: 'users', component: UsersView, meta: { requiresAuth: true, requiresAdmin: true } },
     { path: '/usuarios/novo', name: 'user-create', component: UserCreateView, meta: { requiresAuth: true, requiresAdmin: true } },
     { path: '/usuarios/:id/editar', name: 'user-edit', component: UserEditView, meta: { requiresAuth: true } },
-    { path: '/clientes', name: 'clients', component: ClientsView, meta: { requiresAuth: true, requiresAdmin: true } },
-    { path: '/clientes/novo', name: 'client-create', component: ClientFormView, meta: { requiresAuth: true, requiresAdmin: true } },
-    { path: '/clientes/:id/editar', name: 'client-edit', component: ClientFormView, meta: { requiresAuth: true, requiresAdmin: true } },
+    { path: '/clientes', name: 'clients', component: ClientsView, meta: { requiresAuth: true, requiresClientAccess: true } },
+    { path: '/clientes/novo', name: 'client-create', component: ClientFormView, meta: { requiresAuth: true, requiresClientAccess: true } },
+    { path: '/clientes/:id/editar', name: 'client-edit', component: ClientFormView, meta: { requiresAuth: true, requiresClientAccess: true } },
     { path: '/produtos/cadastro', name: 'products', component: ProductsView, meta: { requiresAuth: true } },
     { path: '/produtos/cadastro/novo', name: 'product-create', component: ProductFormView, meta: { requiresAuth: true } },
     { path: '/produtos/cadastro/:id/editar', name: 'product-edit', component: ProductFormView, meta: { requiresAuth: true } },
@@ -83,8 +83,9 @@ router.beforeEach(async (to) => {
   try {
     const user = await getCurrentUser()
     if (!user) return { name: 'login' }
-    if (user.role !== 'ADMIN' &&
-        (to.meta.requiresAdmin || (to.name === 'user-edit' && to.params.id !== String(user.id)))) {
+    if (to.meta.requiresAdmin && user.role !== 'ADMIN') return { name: 'dashboard' }
+    if (to.meta.requiresClientAccess && !['ADMIN', 'ATENDENTE'].includes(user.role)) return { name: 'dashboard' }
+    if (user.role !== 'ADMIN' && to.name === 'user-edit' && to.params.id !== String(user.id)) {
       return { name: 'dashboard' }
     }
   } catch (error) {
