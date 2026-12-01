@@ -19,7 +19,12 @@ const page = computed(() => {
   return Math.min(totalPages.value, Number.isInteger(requested) && requested > 0 ? requested : 1)
 })
 const visibleProducts = computed(() => products.value.slice((page.value - 1) * 15, page.value * 15))
-const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
+const integerFormat = new Intl.NumberFormat('pt-BR')
+function formatPrice(value) {
+  if (value === null) return '—'
+  const [whole, cents] = value.split('.')
+  return `R$ ${integerFormat.format(BigInt(whole))},${cents}`
+}
 
 async function loadProducts() {
   loading.value = true
@@ -67,13 +72,13 @@ onMounted(loadProducts)
       <template v-else>
         <div class="grid-scroll" tabindex="0" role="region" aria-label="Lista de produtos">
           <table class="users-grid products-grid">
-            <thead><tr><th scope="col">Nome</th><th scope="col">Imagem</th><th scope="col">Preço</th><th scope="col">Preço de custo</th><th scope="col">Descrição</th><th scope="col">Ativo</th><th scope="col">Menus</th><th scope="col">Categoria</th><th scope="col">Data de criação</th><th scope="col">Ações</th></tr></thead>
+            <thead><tr><th scope="col">Nome</th><th scope="col">Imagem</th><th scope="col">Preço de venda</th><th scope="col">Preço de custo</th><th scope="col">Descrição</th><th scope="col">Ativo</th><th scope="col">Menus</th><th scope="col">Categoria</th><th scope="col">Data de criação</th><th scope="col">Ações</th></tr></thead>
             <tbody>
               <tr v-for="product in visibleProducts" :key="product.id">
                 <td :title="product.name">{{ product.name }}</td>
                 <td><button v-if="product.has_photo" type="button" class="product-photo-link" :aria-label="`Ver imagem de ${product.name}`" @click="showPhoto(product)">Ver imagem</button><span v-else>Sem imagem</span></td>
-                <td>{{ currency.format(Number(product.sale_price)) }}</td>
-                <td>{{ currency.format(Number(product.cost_price)) }}</td>
+                <td>{{ formatPrice(product.sale_price) }}</td>
+                <td :title="product.cost_calculation_incomplete ? 'Cadastre preço, fator de conversão e unidade na receita para todos os ingredientes.' : undefined">{{ product.cost_calculation_incomplete ? 'Indisponível' : formatPrice(product.cost_price) }}</td>
                 <td :title="product.description">{{ product.description || '—' }}</td>
                 <td><span class="user-status" :class="{ 'user-status-inactive': !product.is_active }">{{ product.is_active ? 'Ativo' : 'Desativado' }}</span></td>
                 <td><span v-for="menu in product.menus" :key="menu.id" class="product-menu-name" :title="menu.name">{{ menu.name }}</span><span v-if="!product.menus.length">—</span></td>

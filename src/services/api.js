@@ -21,7 +21,10 @@ export async function request(path, options = {}) {
 
   const body = await response.json().catch(() => null)
   if (!response.ok) {
-    throw new Error(body?.error || 'Não foi possível concluir a solicitação.')
+    const error = new Error(body?.error || 'Não foi possível concluir a solicitação.')
+    error.code = body?.code
+    error.recipes = body?.recipes
+    throw error
   }
   return body
 }

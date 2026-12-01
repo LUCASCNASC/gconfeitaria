@@ -1,5 +1,6 @@
 import express from 'express'
 import { MAX_PRODUCT_PHOTO_BYTES, normalizePrice } from '../services/product-validation.js'
+import { normalizeMarkup, normalizeQuantity } from '../services/recipe-price.js'
 
 const validId = (id) => typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
 
@@ -12,7 +13,7 @@ class ProductError extends Error {
 
 function parseInput(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).some((key) => !['name', 'code', 'description', 'sale_price', 'cost_price', 'is_active', 'category_id', 'menu_ids', 'photo'].includes(key))) {
+      Object.keys(body).some((key) => !['name', 'code', 'description', 'sale_price', 'cost_price', 'markup', 'is_active', 'category_id', 'menu_ids', 'photo', 'ingredients'].includes(key))) {
     throw new ProductError(400, 'Informe os dados do produto.')
   }
   if (typeof body.name !== 'string' || !body.name.trim()) throw new ProductError(400, 'O nome é obrigatório.')
@@ -22,9 +23,27 @@ function parseInput(body) {
   }
   const code = body.code?.trim() || null
   if (code && Array.from(code).length > 50) throw new ProductError(400, 'O código deve ter no máximo 50 caracteres.')
-  const salePrice = normalizePrice(body.sale_price)
-  const costPrice = normalizePrice(body.cost_price)
-  if (!salePrice || !costPrice) throw new ProductError(400, 'Informe preços maiores que zero com até duas casas decimais.')
+  const salePrice = body.sale_price == null || body.sale_price === '' ? null : normalizePrice(body.sale_price)
+  const costPrice = body.cost_price == null || body.cost_price === '' ? null : normalizePrice(body.cost_price)
+  if ((body.sale_price != null && body.sale_price !== '' && !salePrice) ||
+      (body.cost_price != null && body.cost_price !== '' && !costPrice)) throw new ProductError(400, 'Informe preços maiores que zero com até duas casas decimais.')
+  const markup = body.markup === undefined ? undefined : normalizeMarkup(body.markup)
+  if (markup === null) throw new ProductError(400, 'Informe um markup não negativo com até duas casas decimais.')
+  let ingredients
+  if (body.ingredients !== undefined) {
+    if (!Array.isArray(body.ingredients)) throw new ProductError(400, 'Informe os ingredientes da receita.')
+    ingredients = body.ingredients.map((item) => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) ||
+          Object.keys(item).some((key) => !['ingredient_id', 'quantity'].includes(key)) ||
+          !validId(item.ingredient_id) || !normalizeQuantity(item.quantity)) {
+        throw new ProductError(400, 'Informe ingredientes distintos e quantidades positivas com até três casas decimais.')
+      }
+      return { ingredient_id: item.ingredient_id, quantity: normalizeQuantity(item.quantity) }
+    })
+    if (new Set(ingredients.map((item) => item.ingredient_id)).size !== ingredients.length) {
+      throw new ProductError(400, 'Cada ingrediente pode ser adicionado apenas uma vez.')
+    }
+  }
   if (typeof body.is_active !== 'boolean') throw new ProductError(400, 'Informe um status válido.')
   if (!validId(body.category_id)) throw new ProductError(400, 'Selecione uma categoria.')
   if (!Array.isArray(body.menu_ids) || body.menu_ids.length < 1 || body.menu_ids.length > 2 ||
@@ -33,9 +52,9 @@ function parseInput(body) {
   }
   return {
     name: body.name.trim(), code, description: body.description?.trim() || null,
-    sale_price: salePrice, cost_price: costPrice, is_active: body.is_active,
+    sale_price: salePrice, cost_price: costPrice, markup, is_active: body.is_active,
     category_id: body.category_id, menu_ids: body.menu_ids,
-    photo: body.photo === undefined || body.photo === null ? body.photo : parsePhoto(body.photo),
+    ingredients, photo: body.photo === undefined || body.photo === null ? body.photo : parsePhoto(body.photo),
   }
 }
 
@@ -67,18 +86,74 @@ async function validateReferences(db, data) {
 
 async function readProducts(db, id) {
   const result = await db.query(
-    `SELECT p.id::text AS id, p.name, p.code, p.description, p.sale_price::text AS sale_price,
-       p.cost_price::text AS cost_price, p.is_active, p.created_at, p.category_id::text AS category_id,
+    `SELECT p.id::text AS id, p.name, p.code, p.description,
+       ROUND(div(cost.cents * (10000 + p.markup * 100) * 2 + 10000, 20000) / 100, 2)::text AS sale_price,
+       ROUND(cost.cents / 100, 2)::text AS cost_price, ROUND(p.markup, 2)::text AS markup,
+       COALESCE(pricing.incomplete, false) AS cost_calculation_incomplete,
+       p.is_active, p.created_at, p.category_id::text AS category_id,
        c.name AS category_name,
+       COALESCE((SELECT json_agg(json_build_object('ingredient_id', i.id::text, 'name', i.name,
+         'quantity', pi.quantity::text, 'cost_price', i.cost_price::text, 'measurement_unit_name', u.name,
+         'conversion_factor', i.conversion_factor::text, 'recipe_measurement_unit_name', ru.name,
+         'is_active', i.is_active) ORDER BY i.name, i.id)
+         FROM product_ingredients pi JOIN ingredients i ON i.id = pi.ingredient_id
+         JOIN measurement_unit u ON u.id = i.id_measurement_unit
+         LEFT JOIN measurement_unit ru ON ru.id = i.id_recipe_measurement_unit AND ru.deleted_at IS NULL
+         WHERE pi.product_id = p.id), '[]'::json) AS ingredients,
        EXISTS (SELECT 1 FROM file_product f WHERE f.id = p.id_file AND f.id_product = p.id AND f.deleted_at IS NULL) AS has_photo,
        COALESCE((SELECT json_agg(json_build_object('id', m.id::text, 'name', m.name)
          ORDER BY mp.id) FROM menu_procuct mp JOIN menus m ON m.id = mp.menu_id
          WHERE mp.product_id = p.id AND mp.deleted_at IS NULL), '[]'::json) AS menus
      FROM products p LEFT JOIN categories c ON c.id = p.category_id
+     LEFT JOIN LATERAL (
+       SELECT COUNT(*) AS ingredient_count,
+         BOOL_OR(i.cost_price IS NULL OR i.cost_price::text !~ '^[0-9]+\\.[0-9]{2}$' OR i.cost_price <= 0
+           OR i.conversion_factor IS NULL OR i.conversion_factor::text !~ '^[0-9]{1,9}(\\.[0-9]{1,3})?$'
+           OR i.conversion_factor <= 0 OR ru.id IS NULL) AS incomplete,
+         SUM(CASE WHEN i.cost_price::text ~ '^[0-9]+\\.[0-9]{2}$' AND i.cost_price > 0
+           AND i.conversion_factor::text ~ '^[0-9]{1,9}(\\.[0-9]{1,3})?$'
+           AND i.conversion_factor > 0 AND ru.id IS NOT NULL
+           THEN div(i.cost_price * 100 * pi.quantity * 2 + i.conversion_factor,
+             i.conversion_factor * 2) END) AS cents
+       FROM product_ingredients pi JOIN ingredients i ON i.id = pi.ingredient_id
+       LEFT JOIN measurement_unit ru ON ru.id = i.id_recipe_measurement_unit AND ru.deleted_at IS NULL
+       WHERE pi.product_id = p.id
+     ) pricing ON true
+     LEFT JOIN LATERAL (
+       SELECT CASE WHEN pricing.ingredient_count = 0 THEN p.cost_price * 100
+         WHEN pricing.incomplete THEN NULL ELSE pricing.cents END AS cents
+     ) cost ON true
      WHERE p.deleted_at IS NULL AND ($1::bigint IS NULL OR p.id = $1) ORDER BY p.id`,
     [id],
   )
   return result.rows
+}
+
+async function replaceIngredients(db, productId, ingredients) {
+  if (ingredients === undefined) return
+  const ids = ingredients.map((item) => item.ingredient_id)
+  if (ids.length) {
+    const result = await db.query(
+      `SELECT i.id::text AS id, i.cost_price::text AS cost_price, i.conversion_factor::text AS conversion_factor,
+         ru.id::text AS recipe_measurement_unit_id FROM ingredients i
+       LEFT JOIN measurement_unit ru ON ru.id = i.id_recipe_measurement_unit AND ru.deleted_at IS NULL
+       WHERE i.id = ANY($1::bigint[]) AND i.deleted_at IS NULL ORDER BY i.id FOR SHARE OF i`, [ids],
+    )
+    if (result.rows.length !== ids.length || result.rows.some((row) =>
+      !normalizePrice(row.cost_price) || !normalizeQuantity(row.conversion_factor) || !row.recipe_measurement_unit_id)) {
+      throw new ProductError(400, 'Selecione ingredientes disponíveis com preço de custo, fator de conversão e unidade para a receita.')
+    }
+  } else {
+    await db.query(
+      `UPDATE products SET cost_price = NULL WHERE id = $1
+       AND EXISTS (SELECT 1 FROM product_ingredients WHERE product_id = $1)`, [productId],
+    )
+  }
+  await db.query('DELETE FROM product_ingredients WHERE product_id = $1', [productId])
+  for (const item of ingredients) {
+    await db.query('INSERT INTO product_ingredients (product_id, ingredient_id, quantity) VALUES ($1, $2, $3)',
+      [productId, item.ingredient_id, item.quantity])
+  }
 }
 
 async function replacePhoto(db, productId, photo) {
@@ -159,11 +234,12 @@ export function createProductsRouter(pool) {
       const product = await transaction(pool, async (db) => {
         await validateReferences(db, data)
         const result = await db.query(
-          `INSERT INTO products (name, code, description, sale_price, cost_price, is_active, category_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::text AS id`,
-          [data.name, data.code, data.description, data.sale_price, data.cost_price, data.is_active, data.category_id],
+          `INSERT INTO products (name, code, description, sale_price, cost_price, is_active, category_id, markup)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id::text AS id`,
+          [data.name, data.code, data.description, data.sale_price, data.cost_price, data.is_active, data.category_id, data.markup ?? '0.00'],
         )
         await replaceMenus(db, result.rows[0].id, data.menu_ids)
+        await replaceIngredients(db, result.rows[0].id, data.ingredients)
         await replacePhoto(db, result.rows[0].id, data.photo)
         return (await readProducts(db, result.rows[0].id))[0]
       })
@@ -180,11 +256,16 @@ export function createProductsRouter(pool) {
         if (!current.rows.length) throw new ProductError(404, 'Produto não encontrado.')
         await validateReferences(db, data)
         await db.query(
-          `UPDATE products SET name = $1, code = $2, description = $3, sale_price = $4, cost_price = $5,
+          `UPDATE products SET name = $1, code = $2, description = $3,
+           sale_price = CASE WHEN $9::boolean THEN $4::numeric ELSE sale_price END,
+           cost_price = CASE WHEN $10::boolean THEN $5::numeric ELSE cost_price END,
+           markup = CASE WHEN $11::boolean THEN $12::numeric ELSE markup END,
            is_active = $6, category_id = $7, updated_at = NOW() WHERE id = $8`,
-          [data.name, data.code, data.description, data.sale_price, data.cost_price, data.is_active, data.category_id, req.params.id],
+          [data.name, data.code, data.description, data.sale_price, data.cost_price, data.is_active, data.category_id, req.params.id,
+            req.body.sale_price !== undefined, req.body.cost_price !== undefined, data.markup !== undefined, data.markup ?? null],
         )
         await replaceMenus(db, req.params.id, data.menu_ids)
+        await replaceIngredients(db, req.params.id, data.ingredients)
         await replacePhoto(db, req.params.id, data.photo)
         return (await readProducts(db, req.params.id))[0]
       })

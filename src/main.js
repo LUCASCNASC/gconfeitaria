@@ -44,7 +44,7 @@ const ingredientConfig = {
   api: '/api/ingredients', key: 'ingredient', collection: 'ingredients',
   listRoute: 'ingredients', createRoute: 'ingredient-create', editRoute: 'ingredient-edit',
   title: 'Ingredientes', singular: 'ingrediente', plural: 'ingredientes', article: 'o',
-  empty: 'Nenhum ingrediente cadastrado.', measurementUnit: true,
+  empty: 'Nenhum ingrediente cadastrado.', measurementUnit: true, costPrice: true,
 }
 
 const router = createRouter({

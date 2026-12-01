@@ -7,13 +7,44 @@ import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { apiUrl, request } from '../services/api.js'
 import { catalogNotice } from '../services/catalog.js'
 import { MAX_PRODUCT_PHOTO_BYTES, normalizePrice } from '../services/product-validation.js'
-import { formatPriceInput } from '../services/product-price-input.js'
+import { formatCents, ingredientCents, normalizeMarkup, normalizeQuantity, saleCents } from '../services/recipe-price.js'
+import { handlePriceBeforeInput, handlePriceDeletion, updatePrice } from '../services/product-price-input.js'
 
 const route = useRoute()
 const router = useRouter()
 const editing = computed(() => route.name === 'product-edit')
 const listLocation = computed(() => ({ name: 'products', query: route.query.pagina ? { pagina: route.query.pagina } : {} }))
-const form = reactive({ name: '', code: '', description: '', sale_price: '', cost_price: '', category_id: '', menu_ids: [], is_active: true })
+const form = reactive({ name: '', code: '', description: '', markup: '0,00', cost_price: '', category_id: '', menu_ids: [], ingredients: [], is_active: true })
+const activeTab = ref('details')
+const ingredients = ref([])
+const hadComposition = ref(false)
+const integerFormat = new Intl.NumberFormat('pt-BR')
+const ingredientReady = (ingredient) => Boolean(ingredient && normalizePrice(ingredient.cost_price) &&
+  normalizeQuantity(ingredient.conversion_factor) && ingredient.recipe_measurement_unit_name)
+const availableIngredients = computed(() => ingredients.value.filter((ingredient) =>
+  ingredient.is_active && ingredientReady(ingredient) && !form.ingredients.some((item) => item.ingredient_id === ingredient.id)))
+const ingredientById = (id) => ingredients.value.find((ingredient) => ingredient.id === id)
+const lineCents = (item) => {
+  const ingredient = ingredientById(item.ingredient_id)
+  return ingredientReady(ingredient) ? ingredientCents(ingredient.cost_price, item.quantity, ingredient.conversion_factor) : null
+}
+const recipeTotal = computed(() => {
+  if (!form.ingredients.length) return null
+  let total = 0n
+  for (const item of form.ingredients) {
+    const value = lineCents(item)
+    if (value === null) return null
+    total += value
+  }
+  return formatCents(total).replace('.', ',')
+})
+const displayedCost = computed(() => form.ingredients.length ? (recipeTotal.value ?? '') : (hadComposition.value ? '' : form.cost_price))
+const displayedSalePrice = computed(() => {
+  if (!/^\d+[.,]\d{2}$/.test(displayedCost.value)) return ''
+  const cost = BigInt(displayedCost.value.replace(/[.,]/, ''))
+  const cents = saleCents(cost, form.markup)
+  return cents === null ? '' : formatCents(cents).replace('.', ',')
+})
 const menus = ref([])
 const categories = ref([])
 const unavailableMenus = ref([])
@@ -61,16 +92,20 @@ async function load() {
   hasStoredPhoto.value = false
   photoError.value = ''
   Object.keys(validation).forEach((key) => delete validation[key])
-  Object.assign(form, { name: '', code: '', description: '', sale_price: '', cost_price: '', category_id: '', menu_ids: [], is_active: true })
+  Object.assign(form, { name: '', code: '', description: '', markup: '0,00', cost_price: '', category_id: '', menu_ids: [], ingredients: [], is_active: true })
+  activeTab.value = 'details'
+  hadComposition.value = false
   try {
-    const [menuResult, categoryResult, productResult] = await Promise.all([
+    const [menuResult, categoryResult, ingredientResult, productResult] = await Promise.all([
       request('/api/menus'),
       request('/api/categories'),
+      request('/api/ingredients'),
       editing.value ? request(`/api/products/${encodeURIComponent(route.params.id)}`) : Promise.resolve(null),
     ])
     if (version !== loadVersion) return
     menus.value = menuResult.menus
     categories.value = categoryResult.categories
+    ingredients.value = ingredientResult.ingredients
     unavailableMenus.value = []
     unavailableCategory.value = null
     if (productResult) {
@@ -78,9 +113,11 @@ async function load() {
       hasStoredPhoto.value = product.has_photo
       Object.assign(form, {
         name: product.name, code: product.code ?? '', description: product.description ?? '',
-        sale_price: product.sale_price.replace('.', ','), cost_price: product.cost_price.replace('.', ','), is_active: product.is_active,
+        markup: normalizeMarkup(product.markup).replace('.', ','), cost_price: product.cost_price?.replace('.', ',') ?? '', is_active: product.is_active,
         category_id: product.category_id ?? '', menu_ids: product.menus.map((menu) => menu.id),
+        ingredients: product.ingredients.map((item) => ({ ingredient_id: item.ingredient_id, quantity: item.quantity.replace('.', ',') })),
       })
+      hadComposition.value = product.ingredients.length > 0
       unavailableMenus.value = product.menus.filter((menu) => !menus.value.some((option) => option.id === menu.id))
         .map((menu) => ({ ...menu, unavailable: true }))
       if (product.category_id && !categories.value.some((option) => option.id === product.category_id)) {
@@ -99,10 +136,10 @@ async function load() {
 function validate() {
   Object.keys(validation).forEach((key) => delete validation[key])
   if (!form.name.trim()) validation.name = 'Campo obrigatório'
-  for (const [field, label] of [['sale_price', 'Preço (Kg)'], ['cost_price', 'Preço de custo (Kg)']]) {
-    if (!form[field].trim()) validation[field] = 'Campo obrigatório'
-    else if (!normalizePrice(form[field])) validation[field] = `${label} deve ser maior que zero, com até duas casas decimais.`
+  if (form.ingredients.some((item) => !normalizeQuantity(item.quantity) || !ingredientReady(ingredientById(item.ingredient_id)))) {
+    validation.ingredients = 'Informe quantidades válidas e cadastre preço, fator de conversão e unidade na receita para cada ingrediente, ou remova-o.'
   }
+  if (!normalizeMarkup(form.markup)) validation.markup = 'Informe um percentual não negativo com até duas casas decimais.'
   if (!form.category_id) validation.category_id = 'Campo obrigatório'
   else if (!categories.value.some((category) => category.id === form.category_id)) validation.category_id = 'Selecione uma categoria disponível.'
   if (!form.menu_ids.length) validation.menu_ids = 'Selecione pelo menos um menu.'
@@ -110,47 +147,21 @@ function validate() {
     validation.menu_ids = 'Selecione até dois menus disponíveis.'
   }
   if (photoError.value) validation.photo = photoError.value
+  if (Object.keys(validation).length) activeTab.value = Object.keys(validation).every((key) => ['ingredients', 'markup'].includes(key)) ? 'price' : 'details'
   return !Object.keys(validation).length
 }
 
-function updatePrice(field, input) {
-  const digitsAfterCursor = input.value.slice(input.selectionStart).replace(/\D/g, '').length
-  const formatted = formatPriceInput(input.value)
-  let cursor = formatted.length
-  let remaining = digitsAfterCursor
-  for (let index = formatted.length - 1; index >= 0 && remaining; index--) {
-    if (/\d/.test(formatted[index]) && --remaining === 0) cursor = index
+function addIngredient(event) {
+  const id = event.target.value
+  if (availableIngredients.value.some((ingredient) => ingredient.id === id)) {
+    form.ingredients.push({ ingredient_id: id, quantity: '' })
   }
-  form[field] = formatted
-  input.value = formatted
-  input.setSelectionRange(cursor, cursor)
+  event.target.value = ''
 }
 
-function handlePriceDeletion(event) {
-  const input = event.target
-  const start = input.selectionStart
-  if (start !== input.selectionEnd) return
-  if (event.key === 'Backspace' && input.value[start - 1] === ',') input.setSelectionRange(start - 2, start)
-  if (event.key === 'Delete' && input.value[start] === ',') input.setSelectionRange(start, start + 2)
-}
-
-function handlePriceBeforeInput(field, event) {
-  const input = event.target
-  const cursor = input.selectionStart
-  if (!event.cancelable || cursor !== input.selectionEnd) return
-  let start
-  let end
-  if (event.inputType === 'deleteContentBackward' && input.value[cursor - 1] === ',') {
-    start = cursor - 2
-    end = cursor
-  } else if (event.inputType === 'deleteContentForward' && input.value[cursor] === ',') {
-    start = cursor
-    end = cursor + 2
-  } else return
-  event.preventDefault()
-  input.value = input.value.slice(0, start) + input.value.slice(end)
-  input.setSelectionRange(start, start)
-  updatePrice(field, input)
+function showMoney(value) {
+  const [whole, cents] = value.split('.')
+  return `R$ ${integerFormat.format(BigInt(whole))},${cents}`
 }
 
 async function selectPhoto(event) {
@@ -227,7 +238,11 @@ async function save() {
   submitting.value = true
   try {
     const path = editing.value ? `/api/products/${encodeURIComponent(route.params.id)}` : '/api/products'
-    await request(path, { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify({ ...form, photo: photo.value }) })
+    await request(path, { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify({
+      ...form,
+      cost_price: form.ingredients.length || hadComposition.value ? null : form.cost_price || null,
+      photo: photo.value,
+    }) })
     markSaved()
     submitting.value = false
     catalogNotice.value = editing.value ? 'Produto editado com sucesso.' : 'Produto cadastrado com sucesso.'
@@ -275,6 +290,11 @@ onBeforeUnmount(() => { loadVersion++; photoReadVersion++ })
       <button v-if="error && !ready && !loading" class="retry-button" type="button" @click="load">Tentar novamente</button>
       <form v-if="!loading && ready" class="user-form" novalidate @submit.prevent="save">
         <fieldset class="user-form-fields" :disabled="submitting || deleting || photoReading">
+          <div class="product-tabs" role="tablist" aria-label="Cadastro do produto">
+            <button type="button" role="tab" id="product-details-tab" :aria-selected="activeTab === 'details'" aria-controls="product-details-panel" @click="activeTab = 'details'">Dados do produto</button>
+            <button type="button" role="tab" id="product-price-tab" :aria-selected="activeTab === 'price'" aria-controls="product-price-panel" @click="activeTab = 'price'">Preço</button>
+          </div>
+          <div v-show="activeTab === 'details'" id="product-details-panel" role="tabpanel" aria-labelledby="product-details-tab" class="product-tab-panel">
           <label for="product-name">Nome *</label>
           <input id="product-name" v-model="form.name" maxlength="150" required :aria-invalid="!!validation.name" :aria-describedby="validation.name ? 'product-name-error' : undefined" />
           <p v-if="validation.name" id="product-name-error" class="field-error">{{ validation.name }}</p>
@@ -282,12 +302,10 @@ onBeforeUnmount(() => { loadVersion++; photoReadVersion++ })
           <textarea id="product-description" v-model="form.description" class="catalog-description" rows="3"></textarea>
           <label for="product-code">Código</label>
           <input id="product-code" v-model="form.code" maxlength="50" />
-          <label for="product-sale-price">Preço (Kg) *</label>
-          <input id="product-sale-price" v-model="form.sale_price" inputmode="numeric" required :aria-invalid="!!validation.sale_price" :aria-describedby="validation.sale_price ? 'product-sale-price-error' : undefined" @input="updatePrice('sale_price', $event.target)" @keydown="handlePriceDeletion" @beforeinput="handlePriceBeforeInput('sale_price', $event)" />
-          <p v-if="validation.sale_price" id="product-sale-price-error" class="field-error">{{ validation.sale_price }}</p>
-          <label for="product-cost-price">Preço de custo (Kg) *</label>
-          <input id="product-cost-price" v-model="form.cost_price" inputmode="numeric" required :aria-invalid="!!validation.cost_price" :aria-describedby="validation.cost_price ? 'product-cost-price-error' : undefined" @input="updatePrice('cost_price', $event.target)" @keydown="handlePriceDeletion" @beforeinput="handlePriceBeforeInput('cost_price', $event)" />
-          <p v-if="validation.cost_price" id="product-cost-price-error" class="field-error">{{ validation.cost_price }}</p>
+          <label for="product-sale-price">Preço de venda</label>
+          <input id="product-sale-price" :value="displayedSalePrice" readonly />
+          <label for="product-cost-price">Preço de custo</label>
+          <input id="product-cost-price" :value="displayedCost" readonly />
           <label for="product-category">Categoria *</label>
           <select id="product-category" v-model="form.category_id" required :aria-invalid="!!validation.category_id" :aria-describedby="validation.category_id ? 'product-category-error' : undefined">
             <option value="">Selecione uma categoria</option>
@@ -321,6 +339,43 @@ onBeforeUnmount(() => { loadVersion++; photoReadVersion++ })
             <input id="product-active" v-model="form.is_active" type="checkbox" />
             <span>Ativo</span>
           </label>
+          </div>
+          <div v-show="activeTab === 'price'" id="product-price-panel" role="tabpanel" aria-labelledby="product-price-tab" class="product-tab-panel">
+            <label for="product-ingredient">Adicionar ingrediente</label>
+            <select id="product-ingredient" :disabled="!availableIngredients.length" @change="addIngredient">
+              <option value="">{{ availableIngredients.length ? 'Selecione um ingrediente' : 'Nenhum ingrediente disponível para cálculo' }}</option>
+              <option v-for="ingredient in availableIngredients" :key="ingredient.id" :value="ingredient.id">{{ ingredient.name }}</option>
+            </select>
+            <p class="product-menus-help">Para adicionar, o ingrediente deve estar ativo e ter preço, fator de conversão e unidade na receita cadastrados.</p>
+            <ul v-if="form.ingredients.length" class="recipe-ingredients" aria-label="Ingredientes da receita">
+              <li v-for="item in form.ingredients" :key="item.ingredient_id" class="recipe-ingredient">
+                <div class="recipe-ingredient-info">
+                  <strong>{{ ingredientById(item.ingredient_id)?.name ?? 'Ingrediente indisponível' }}{{ ingredientById(item.ingredient_id)?.is_active === false ? ' (inativo)' : '' }}</strong>
+                  <span>Preço do pacote: {{ ingredientById(item.ingredient_id)?.cost_price ? showMoney(ingredientById(item.ingredient_id).cost_price) : 'Indisponível' }}</span>
+                  <span>Unidade na receita: {{ ingredientById(item.ingredient_id)?.recipe_measurement_unit_name ?? 'Não cadastrada' }}</span>
+                  <span>Quantidade no pacote: {{ ingredientById(item.ingredient_id)?.conversion_factor ?? 'Não cadastrada' }}</span>
+                  <span v-if="!ingredientReady(ingredientById(item.ingredient_id))" class="field-error">Cadastre preço, fator e unidade na receita para calcular.</span>
+                </div>
+                <div class="recipe-ingredient-quantity">
+                  <label :for="`quantity-${item.ingredient_id}`">Quantidade</label>
+                  <input :id="`quantity-${item.ingredient_id}`" v-model.trim="item.quantity" inputmode="decimal" placeholder="0,500" :aria-invalid="!!validation.ingredients && !normalizeQuantity(item.quantity)" :aria-describedby="validation.ingredients ? 'recipe-ingredients-error' : undefined" :aria-label="`Quantidade de ${ingredientById(item.ingredient_id)?.name ?? 'ingrediente indisponível'}`" />
+                </div>
+                <div class="recipe-ingredient-cost">
+                  <span>Custo na receita</span>
+                  <strong>{{ lineCents(item) === null ? '—' : showMoney(formatCents(lineCents(item))) }}</strong>
+                </div>
+                <button type="button" class="recipe-ingredient-remove" :aria-label="`Remover ${ingredientById(item.ingredient_id)?.name ?? 'ingrediente indisponível'}`" @click="form.ingredients = form.ingredients.filter((entry) => entry.ingredient_id !== item.ingredient_id)">×</button>
+              </li>
+            </ul>
+            <p v-if="validation.ingredients" id="recipe-ingredients-error" class="field-error" role="alert">{{ validation.ingredients }}</p>
+            <label for="recipe-total">Preço de custo total</label>
+            <input id="recipe-total" :value="displayedCost" readonly />
+            <label for="product-markup">Markup (%)</label>
+            <input id="product-markup" v-model="form.markup" inputmode="numeric" :aria-invalid="!!validation.markup" :aria-describedby="validation.markup ? 'product-markup-error' : undefined" @input="updatePrice(form, 'markup', $event.target)" @keydown="handlePriceDeletion" @beforeinput="handlePriceBeforeInput(form, 'markup', $event)" />
+            <p v-if="validation.markup" id="product-markup-error" class="field-error">{{ validation.markup }}</p>
+            <label for="recipe-sale-price">Preço de venda</label>
+            <input id="recipe-sale-price" :value="displayedSalePrice" readonly />
+          </div>
           <button class="primary-button complete-button" type="submit">{{ submitting ? 'Salvando...' : editing ? 'Concluir edição' : 'Concluir cadastro' }}</button>
           <button v-if="editing" class="delete-user-button" type="button" @click="deleteError = ''; deleteDialog?.showModal()">Deletar produto</button>
         </fieldset>
