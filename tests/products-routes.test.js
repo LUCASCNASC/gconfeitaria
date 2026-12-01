@@ -5,6 +5,7 @@ import test from 'node:test'
 import { createApp } from '../src/server/app.js'
 import { hashPassword } from '../src/server/passwords.js'
 import { normalizePrice } from '../src/services/product-validation.js'
+import { formatCents, ingredientCents, normalizeMarkup, normalizeQuantity, saleCents } from '../src/services/recipe-price.js'
 
 const password = await hashPassword('senha-de-teste')
 const input = { name: 'Produto teste', code: '', description: '', sale_price: '12,50', cost_price: '3.25', is_active: true, category_id: '1', menu_ids: ['1', '2'] }
@@ -33,6 +34,96 @@ async function login(app) {
 test('preços aceitam valores positivos com até duas casas e respeitam numeric(10,2)', () => {
   for (const [value, expected] of [['0,01', '0.01'], ['00012', '12.00'], ['99999999,99', '99999999.99']]) assert.equal(normalizePrice(value), expected)
   for (const value of ['0', '0,00', '-1', '0.001', '100000000', '1,234', '', '1e2', 1]) assert.equal(normalizePrice(value), null)
+})
+
+test('cálculo proporcional arredonda cada ingrediente em centavos sem perda de precisão', () => {
+  assert.equal(normalizeQuantity('0,500'), '0.500')
+  for (const value of ['0', '0,000', '-1', '1,0001', '1000000000', '1e3', '']) assert.equal(normalizeQuantity(value), null)
+  assert.equal(formatCents(ingredientCents('0.01', '0,500', '1')), '0.01')
+  assert.equal(formatCents(ingredientCents('12.34', '0,333', '1')), '4.11')
+  assert.equal(formatCents(ingredientCents('99999999.99', '999999999,999', '1')), '99999999989900000.00')
+  assert.equal(formatCents(ingredientCents('10.00', '100', '1000')), '1.00')
+  assert.equal(formatCents(ingredientCents('0.01', '1', '2')), '0.01')
+  assert.equal(formatCents(ingredientCents('0.01', '1', '3')), '0.00')
+  assert.equal(formatCents(ingredientCents('10.00', '0,250', '0.500')), '5.00')
+  assert.equal(formatCents(ingredientCents('0.01', '0,001', '0.002')), '0.01')
+  assert.equal(formatCents(ingredientCents('0.01', '0,001', '0.003')), '0.00')
+  for (const factor of [null, '0', '-1', '0.0001', '1000000000', '']) assert.equal(ingredientCents('10.00', '100', factor), null)
+})
+
+test('markup soma percentual ao custo e arredonda o preço de venda em centavos', () => {
+  for (const [value, expected] of [['0', '0.00'], ['00050,5', '50.50'], ['1000.99', '1000.99']]) {
+    assert.equal(normalizeMarkup(value), expected)
+  }
+  for (const value of ['', '-1', '1,001', '1e3', null, 50]) assert.equal(normalizeMarkup(value), null)
+  assert.equal(formatCents(saleCents(1000n, '50,00')), '15.00')
+  assert.equal(formatCents(saleCents(1000n, '0')), '10.00')
+  assert.equal(formatCents(saleCents(1n, '50')), '0.02')
+  assert.equal(formatCents(saleCents(1n, '49,99')), '0.01')
+  assert.equal(formatCents(saleCents(100n, '1000,25')), '11.00')
+  assert.equal(saleCents(null, '50'), null)
+  assert.equal(saleCents(100n, ''), null)
+})
+
+test('API valida markup e preserva ou atualiza o percentual em edição', async () => {
+  const calls = []
+  const agent = await login(setup(async (sql, params) => {
+    calls.push({ sql, params })
+    if (sql.startsWith('SELECT id FROM categories')) return { rows: [{ id: '1' }] }
+    if (sql.startsWith('SELECT id FROM menus')) return { rows: [{ id: '1' }, { id: '2' }] }
+    if (sql.startsWith('INSERT INTO products') || sql.startsWith('SELECT id FROM products')) return { rows: [{ id: '5' }] }
+    if (sql.startsWith('SELECT p.id')) return { rows: [{ id: '5', markup: '50.25', sale_price: '4.88' }] }
+    return { rows: [] }
+  }))
+  for (const markup of ['', null, '-1', '1.001', 50]) {
+    assert.equal((await agent.post('/api/products').send({ ...input, markup })).status, 400)
+  }
+  const created = await agent.post('/api/products').send({ ...input, markup: '050,25' })
+  assert.equal(created.status, 201)
+  assert.equal(created.body.product.markup, '50.25')
+  assert.equal(calls.find(({ sql }) => sql.startsWith('INSERT INTO products')).params[7], '50.25')
+  calls.length = 0
+  assert.equal((await agent.put('/api/products/5').send({ ...input, markup: '0' })).status, 200)
+  assert.deepEqual(calls.find(({ sql }) => sql.startsWith('UPDATE products SET name')).params.slice(10), [true, '0.00'])
+  calls.length = 0
+  assert.equal((await agent.put('/api/products/5').send(input)).status, 200)
+  assert.deepEqual(calls.find(({ sql }) => sql.startsWith('UPDATE products SET name')).params.slice(10), [false, null])
+})
+
+test('produto pode ser cadastrado sem preços e a receita é validada e gravada na transação', async () => {
+  const calls = []
+  let cost = '10.00'
+  let factor = '1000'
+  let unit = '1'
+  const agent = await login(setup(async (sql, params) => {
+    calls.push({ sql, params })
+    if (sql.startsWith('SELECT id FROM categories')) return { rows: [{ id: '1' }] }
+    if (sql.startsWith('SELECT id FROM menus')) return { rows: [{ id: '1' }, { id: '2' }] }
+    if (sql.startsWith('SELECT i.id::text AS id, i.cost_price')) return { rows: [{ id: '3', cost_price: cost, conversion_factor: factor, recipe_measurement_unit_id: unit }] }
+    if (sql.startsWith('INSERT INTO products')) return { rows: [{ id: '5' }] }
+    if (sql.startsWith('SELECT p.id')) return { rows: [{ id: '5', cost_price: '5.00', ingredients: [] }] }
+    return { rows: [] }
+  }))
+  const recipe = [{ ingredient_id: '3', quantity: '0,500' }]
+  const data = { ...input, sale_price: null, cost_price: null, ingredients: recipe }
+  assert.equal((await agent.post('/api/products').send(data)).status, 201)
+  assert.deepEqual(calls.find(({ sql }) => sql.startsWith('INSERT INTO product_ingredients')).params, ['5', '3', '0.500'])
+  assert.equal(calls.find(({ sql }) => sql.startsWith('INSERT INTO products')).params[3], null)
+  assert.equal(calls.at(-1).sql, 'COMMIT')
+  for (const invalid of [[{ ...recipe[0], quantity: '' }], [recipe[0], recipe[0]], [{ ...recipe[0], quantity: '0,0001' }]]) {
+    assert.equal((await agent.post('/api/products').send({ ...data, ingredients: invalid })).status, 400)
+  }
+  cost = null
+  assert.equal((await agent.post('/api/products').send(data)).status, 400)
+  assert.equal(calls.at(-1).sql, 'ROLLBACK')
+  cost = '10.00'
+  factor = '0.500'
+  assert.equal((await agent.post('/api/products').send(data)).status, 201)
+  factor = null
+  assert.equal((await agent.post('/api/products').send(data)).status, 400)
+  factor = '1000'
+  unit = null
+  assert.equal((await agent.post('/api/products').send(data)).status, 400)
 })
 
 test('produtos exigem autenticação', async () => {
@@ -69,7 +160,7 @@ test('criação grava preço e vínculos em transação e exclusão é lógica',
   const created = await agent.post('/api/products').send(input)
   assert.equal(created.status, 201)
   assert.equal(created.body.product.menus.length, 2)
-  assert.deepEqual(calls.find(({ sql }) => sql.startsWith('INSERT INTO products')).params, ['Produto teste', null, null, '12.50', '3.25', true, '1'])
+  assert.deepEqual(calls.find(({ sql }) => sql.startsWith('INSERT INTO products')).params, ['Produto teste', null, null, '12.50', '3.25', true, '1', '0.00'])
   assert.equal(calls.filter(({ sql }) => sql.startsWith('INSERT INTO menu_procuct')).length, 2)
   assert.equal(calls.at(-1).sql, 'COMMIT')
   assert.equal((await agent.delete('/api/products/5')).status, 204)

@@ -6,20 +6,25 @@ import UnsavedChangesDialog from '../components/UnsavedChangesDialog.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { request } from '../services/api.js'
 import { catalogNotice } from '../services/catalog.js'
+import { normalizePrice } from '../services/product-validation.js'
+import { normalizeQuantity } from '../services/recipe-price.js'
+import { handlePriceBeforeInput, handlePriceDeletion, updatePrice } from '../services/product-price-input.js'
 
 const route = useRoute()
 const router = useRouter()
 const editing = computed(() => route.name === 'ingredient-edit')
 const listLocation = computed(() => ({ name: 'ingredients', query: route.query.pagina ? { pagina: route.query.pagina } : {} }))
-const form = reactive({ name: '', description: '', measurement_unit_id: '', brand_ids: [], is_active: true })
+const form = reactive({ name: '', description: '', measurement_unit_id: '', recipe_measurement_unit_id: '', brand_ids: [], cost_price: '', conversion_factor: '', is_active: true })
 const brands = ref([])
 const units = ref([])
 const unavailableBrands = ref([])
 const unavailableUnit = ref(null)
+const unavailableRecipeUnit = ref(null)
 const brandOptions = computed(() => [...brands.value, ...unavailableBrands.value])
 const selectedBrands = computed(() => form.brand_ids.map((id) => brandOptions.value.find((brand) => brand.id === id)).filter(Boolean))
 const availableBrands = computed(() => brands.value.filter((brand) => !form.brand_ids.includes(brand.id)))
 const unitOptions = computed(() => unavailableUnit.value ? [...units.value, unavailableUnit.value] : units.value)
+const recipeUnitOptions = computed(() => unavailableRecipeUnit.value ? [...units.value, unavailableRecipeUnit.value] : units.value)
 const loading = ref(true)
 const ready = ref(false)
 const submitting = ref(false)
@@ -28,6 +33,8 @@ const error = ref('')
 const validation = reactive({})
 const deleteDialog = ref(null)
 const deleteError = ref('')
+const inactivationDialog = ref(null)
+const relatedRecipes = ref([])
 let loadVersion = 0
 
 const { dialog: unsavedDialog, markSaved, dirty } = useUnsavedChanges(() => JSON.stringify(form), {
@@ -41,7 +48,7 @@ async function load() {
   ready.value = false
   error.value = ''
   Object.keys(validation).forEach((key) => delete validation[key])
-  Object.assign(form, { name: '', description: '', measurement_unit_id: '', brand_ids: [], is_active: true })
+  Object.assign(form, { name: '', description: '', measurement_unit_id: '', recipe_measurement_unit_id: '', brand_ids: [], cost_price: '', conversion_factor: '', is_active: true })
   try {
     const [brandResult, unitResult, ingredientResult] = await Promise.all([
       request('/api/brands'),
@@ -53,14 +60,20 @@ async function load() {
     units.value = unitResult.measurement_units
     unavailableBrands.value = []
     unavailableUnit.value = null
+    unavailableRecipeUnit.value = null
     if (ingredientResult) {
       const ingredient = ingredientResult.ingredient
       Object.assign(form, { name: ingredient.name, description: ingredient.description ?? '', is_active: ingredient.is_active,
+        cost_price: ingredient.cost_price === null ? '' : ingredient.cost_price.replace('.', ','),
+        conversion_factor: ingredient.conversion_factor ?? '', recipe_measurement_unit_id: ingredient.recipe_measurement_unit_id ?? '',
         measurement_unit_id: ingredient.measurement_unit_id, brand_ids: ingredient.brands.map((brand) => brand.id) })
       unavailableBrands.value = ingredient.brands.filter((brand) => !brands.value.some((option) => option.id === brand.id))
         .map((brand) => ({ ...brand, unavailable: true }))
       if (!units.value.some((option) => option.id === ingredient.measurement_unit_id)) {
         unavailableUnit.value = { id: ingredient.measurement_unit_id, name: ingredient.measurement_unit_name, unavailable: true }
+      }
+      if (ingredient.recipe_measurement_unit_id && !units.value.some((option) => option.id === ingredient.recipe_measurement_unit_id)) {
+        unavailableRecipeUnit.value = { id: ingredient.recipe_measurement_unit_id, name: ingredient.recipe_measurement_unit_name || 'Unidade indisponível', unavailable: true }
       }
     }
     markSaved()
@@ -78,12 +91,19 @@ function addBrand(event) {
   event.target.value = ''
 }
 
-async function save() {
+async function save(confirmInactivation = false) {
   error.value = ''
   Object.keys(validation).forEach((key) => delete validation[key])
   if (!form.name.trim()) validation.name = 'Campo obrigatório'
+  if (form.cost_price && !normalizePrice(form.cost_price)) validation.cost_price = 'Informe um valor entre 0,01 e 99999999,99, com até duas casas decimais.'
+  if (form.conversion_factor && !normalizeQuantity(form.conversion_factor)) {
+    validation.conversion_factor = 'Informe um valor positivo até 999999999,999, com até três casas decimais.'
+  }
   if (!form.measurement_unit_id) validation.measurement_unit_id = 'Campo obrigatório'
   else if (!units.value.some((unit) => unit.id === form.measurement_unit_id)) validation.measurement_unit_id = 'Selecione uma unidade de medida disponível.'
+  if (form.recipe_measurement_unit_id && !units.value.some((unit) => unit.id === form.recipe_measurement_unit_id)) {
+    validation.recipe_measurement_unit_id = 'Selecione uma unidade de medida disponível.'
+  }
   if (form.brand_ids.length > 10 || form.brand_ids.some((id) => !brands.value.some((brand) => brand.id === id))) {
     validation.brand_ids = 'Selecione até dez marcas disponíveis.'
   }
@@ -91,15 +111,36 @@ async function save() {
   submitting.value = true
   try {
     const path = editing.value ? `/api/ingredients/${encodeURIComponent(route.params.id)}` : '/api/ingredients'
-    await request(path, { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify(form) })
+    await request(path, { method: editing.value ? 'PUT' : 'POST', body: JSON.stringify({
+      ...form, cost_price: form.cost_price || null, conversion_factor: form.conversion_factor || null,
+      recipe_measurement_unit_id: form.recipe_measurement_unit_id || null, confirm_inactivation: confirmInactivation,
+    }) })
+    inactivationDialog.value?.close()
     markSaved()
     submitting.value = false
     catalogNotice.value = editing.value ? 'Ingrediente editado com sucesso.' : 'Ingrediente cadastrado com sucesso.'
     await router.push(listLocation.value)
   } catch (saveError) {
-    error.value = saveError.message
+    if (saveError.code === 'confirm_inactivation') {
+      relatedRecipes.value = saveError.recipes
+      inactivationDialog.value?.showModal()
+    } else error.value = saveError.message
   } finally {
     submitting.value = false
+  }
+}
+
+async function openDeleteDialog() {
+  deleteError.value = ''
+  relatedRecipes.value = []
+  deleting.value = true
+  try {
+    relatedRecipes.value = (await request(`/api/ingredients/${encodeURIComponent(route.params.id)}/recipes`)).recipes
+    deleteDialog.value?.showModal()
+  } catch (failure) {
+    error.value = failure.message
+  } finally {
+    deleting.value = false
   }
 }
 
@@ -119,6 +160,7 @@ async function deleteIngredient() {
     await router.push(listLocation.value)
   } catch (deleteFailure) {
     deleteError.value = deleteFailure.message
+    if (deleteFailure.code === 'ingredient_in_use') relatedRecipes.value = deleteFailure.recipes
   } finally {
     deleting.value = false
   }
@@ -137,7 +179,7 @@ onBeforeUnmount(() => { loadVersion++ })
       <p v-if="loading" role="status">Carregando ingrediente...</p>
       <p v-if="error" class="form-error" role="alert">{{ error }}</p>
       <button v-if="error && !ready && !loading" class="retry-button" type="button" @click="load">Tentar novamente</button>
-      <form v-if="!loading && ready" class="user-form" novalidate @submit.prevent="save">
+      <form v-if="!loading && ready" class="user-form" novalidate @submit.prevent="save()">
         <fieldset class="user-form-fields" :disabled="submitting || deleting">
           <label for="ingredient-name">Nome *</label>
           <input id="ingredient-name" v-model="form.name" maxlength="150" required :aria-invalid="!!validation.name" :aria-describedby="validation.name ? 'ingredient-name-error' : undefined" />
@@ -157,28 +199,58 @@ onBeforeUnmount(() => { loadVersion++ })
             </li>
           </ul>
           <p v-if="validation.brand_ids" id="ingredient-brands-error" class="field-error">{{ validation.brand_ids }}</p>
-          <label for="ingredient-unit">Unidade de medida *</label>
+          <label for="ingredient-cost-price">Preço de custo do pacote</label>
+          <input id="ingredient-cost-price" v-model="form.cost_price" inputmode="numeric" :aria-invalid="!!validation.cost_price" :aria-describedby="validation.cost_price ? 'ingredient-cost-price-error' : undefined" @input="updatePrice(form, 'cost_price', $event.target)" @keydown="handlePriceDeletion" @beforeinput="handlePriceBeforeInput(form, 'cost_price', $event)" />
+          <p v-if="validation.cost_price" id="ingredient-cost-price-error" class="field-error">{{ validation.cost_price }}</p>
+          <label for="ingredient-unit">Unidade de medida do pacote *</label>
           <select id="ingredient-unit" v-model="form.measurement_unit_id" required :aria-invalid="!!validation.measurement_unit_id" :aria-describedby="validation.measurement_unit_id ? 'ingredient-unit-error' : undefined">
             <option value="">Selecione uma unidade de medida</option>
             <option v-for="unit in unitOptions" :key="unit.id" :value="unit.id" :disabled="unit.unavailable">{{ unit.name }}{{ unit.unavailable ? ' (excluída)' : '' }}</option>
           </select>
           <p v-if="validation.measurement_unit_id" id="ingredient-unit-error" class="field-error">{{ validation.measurement_unit_id }}</p>
+          <label for="ingredient-recipe-unit">Unidade de medida na receita</label>
+          <select id="ingredient-recipe-unit" v-model="form.recipe_measurement_unit_id" :aria-invalid="!!validation.recipe_measurement_unit_id" :aria-describedby="validation.recipe_measurement_unit_id ? 'ingredient-recipe-unit-error' : undefined">
+            <option value="">Selecione uma unidade de medida</option>
+            <option v-for="unit in recipeUnitOptions" :key="unit.id" :value="unit.id" :disabled="unit.unavailable">{{ unit.name }}{{ unit.unavailable ? ' (excluída)' : '' }}</option>
+          </select>
+          <p v-if="validation.recipe_measurement_unit_id" id="ingredient-recipe-unit-error" class="field-error">{{ validation.recipe_measurement_unit_id }}</p>
+          <label for="ingredient-conversion-factor">Quantidade no pacote (fator de conversão)</label>
+          <input id="ingredient-conversion-factor" v-model.trim="form.conversion_factor" inputmode="decimal" :aria-invalid="!!validation.conversion_factor" aria-describedby="ingredient-conversion-factor-help ingredient-conversion-factor-error" />
+          <p id="ingredient-conversion-factor-help" class="product-menus-help">Informe a quantidade total do pacote na unidade usada na receita, com até três casas decimais. Exemplos: 10 kg = 10000 g; uma dúzia = 12 ovos; 1 litro = 1000 ml; meio litro = 0,500 litro.</p>
+          <p id="ingredient-conversion-factor-error" class="field-error">{{ validation.conversion_factor }}</p>
           <label class="active-control consent-control" for="ingredient-active">
             <input id="ingredient-active" v-model="form.is_active" type="checkbox" />
             <span>Ativo</span>
           </label>
           <button class="primary-button complete-button" type="submit">{{ submitting ? 'Salvando...' : editing ? 'Concluir edição' : 'Concluir cadastro' }}</button>
-          <button v-if="editing" class="delete-user-button" type="button" @click="deleteError = ''; deleteDialog?.showModal()">Deletar ingrediente</button>
+          <button v-if="editing" class="delete-user-button" type="button" @click="openDeleteDialog">Deletar ingrediente</button>
         </fieldset>
       </form>
       <dialog v-if="editing && !loading && ready" ref="deleteDialog" class="confirm-dialog" aria-labelledby="delete-ingredient-title" @cancel.prevent="closeDeleteDialog">
-        <h2 id="delete-ingredient-title">Confirmar exclusão</h2>
-        <p>Deseja excluir o ingrediente <strong>{{ form.name }}</strong>? Ele não aparecerá mais na lista.</p>
-        <p v-if="dirty()">As alterações não salvas também serão perdidas.</p>
+        <h2 id="delete-ingredient-title">{{ relatedRecipes.length ? 'Ingrediente em receitas' : 'Confirmar exclusão' }}</h2>
+        <template v-if="relatedRecipes.length">
+          <p>O ingrediente <strong>{{ form.name }}</strong> não pode ser excluído porque faz parte das receitas:</p>
+          <ul><li v-for="recipe in relatedRecipes" :key="recipe.id">{{ recipe.name }}</li></ul>
+        </template>
+        <template v-else>
+          <p>Deseja excluir o ingrediente <strong>{{ form.name }}</strong>? Ele não aparecerá mais na lista.</p>
+          <p v-if="dirty()">As alterações não salvas também serão perdidas.</p>
+        </template>
         <p v-if="deleteError" class="form-error" role="alert">{{ deleteError }}</p>
         <div class="confirm-dialog-actions">
-          <button type="button" class="cancel-button" :disabled="deleting" autofocus @click="closeDeleteDialog">Cancelar</button>
-          <button type="button" class="delete-user-button" :disabled="deleting" @click="deleteIngredient">{{ deleting ? 'Excluindo...' : 'Confirmar exclusão' }}</button>
+          <button type="button" class="cancel-button" :disabled="deleting" autofocus @click="closeDeleteDialog">{{ relatedRecipes.length ? 'Fechar' : 'Cancelar' }}</button>
+          <button v-if="!relatedRecipes.length" type="button" class="delete-user-button" :disabled="deleting" @click="deleteIngredient">{{ deleting ? 'Excluindo...' : 'Confirmar exclusão' }}</button>
+        </div>
+      </dialog>
+      <dialog v-if="editing && !loading && ready" ref="inactivationDialog" class="confirm-dialog" aria-labelledby="inactivate-ingredient-title">
+        <h2 id="inactivate-ingredient-title">Confirmar inativação</h2>
+        <p>O ingrediente <strong>{{ form.name }}</strong> faz parte das seguintes receitas:</p>
+        <ul><li v-for="recipe in relatedRecipes" :key="recipe.id">{{ recipe.name }}</li></ul>
+        <p>Deseja inativá-lo mesmo assim?</p>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <div class="confirm-dialog-actions">
+          <button type="button" class="cancel-button" :disabled="submitting" autofocus @click="inactivationDialog?.close()">Cancelar</button>
+          <button type="button" class="delete-user-button" :disabled="submitting" @click="save(true)">Confirmar inativação</button>
         </div>
       </dialog>
       <RouterLink class="back-link" :to="listLocation">← Voltar para ingredientes</RouterLink>
