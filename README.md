@@ -4,7 +4,33 @@ Aplicação de gestão com frontend Vue 3/Vite e API Express conectada ao Postgr
 
 As senhas são armazenadas como hashes scrypt. O backend usa sessões persistidas no PostgreSQL; em produção, frontend e API devem compartilhar a mesma origem HTTPS. A publicação e a migração de dados ainda precisam ser realizadas e verificadas no ambiente escolhido.
 
-Os scripts `db:init` e `user:create` são da versão anterior e esperam `password_hash`; eles ainda não são compatíveis com a tabela atual, que possui uma coluna `password`.
+Os comandos `db:init` e `user:create` foram preservados para a versão antiga e seus arquivos estão em `legacy/`. Eles esperam `password_hash` e não são compatíveis com o banco atual, que possui `password`: não os execute no banco atual. Para preparar um banco novo e vazio, use `db:prepare-empty`.
+
+## Organização do projeto
+
+- `src/views/`, `src/components/` e `src/composables/`: telas e componentes Vue.
+- `src/router/`: rotas e verificações de acesso no frontend.
+- `src/services/`: serviços e utilitários do frontend; `src/shared/`: validações e cálculos compartilhados com a API.
+- `src/server/` e `api/`: API Express e adaptador da Vercel.
+- `db/`: esquema para banco vazio e migrações para bancos existentes; `scripts/`: operações atuais do banco.
+- `tests/`: testes; `legacy/`: scripts e esquema antigos, preservados para referência.
+
+## Migrações de bancos existentes
+
+O esquema em `db/empty-database.sql` é exclusivo para preparar um banco novo e vazio; não o aplique sobre um banco existente. As migrações abaixo não são executadas automaticamente. Antes de qualquer aplicação, verifique a estrutura e o histórico do banco, faça um backup privado verificável e teste em uma cópia. `IF NOT EXISTS` não valida a estrutura de uma coluna ou tabela que já exista.
+
+| Ordem | Migração | Pré-requisito e finalidade |
+| --- | --- | --- |
+| 1 | [`brands.sql`](db/migrations/brands.sql) | Cria `brands`; somente quando a tabela não existir. Falha se ela já existir. |
+| 2 | [`ingredients.sql`](db/migrations/ingredients.sql) | Requer `brands` e `gconfeitaria_migrations`; cria ingredientes e unidades e registra `ingredients-brands-v1`. |
+| 3 | [`ingredient-cost-price.sql`](db/migrations/ingredient-cost-price.sql) | Requer `ingredients`; adiciona preço de custo. |
+| 4 | [`ingredient-conversion-factor.sql`](db/migrations/ingredient-conversion-factor.sql) | Requer `ingredients`; adiciona quantidade do pacote. |
+| 5 | [`ingredient-recipe-unit.sql`](db/migrations/ingredient-recipe-unit.sql) | Requer `ingredients` e `measurement_unit`; adiciona unidade da receita. |
+| 6 | [`product-ingredients.sql`](db/migrations/product-ingredients.sql) | Requer `products`, `ingredients` e o preço de custo dos ingredientes; cria a composição. |
+| 7 | [`product-markup.sql`](db/migrations/product-markup.sql) | Requer `products`; adiciona markup com padrão zero. O preço de venda retornado pela nova API passa a ser calculado a partir do custo. |
+| 8 | [`remove-unmeasured-units.sql`](db/migrations/remove-unmeasured-units.sql) | Requer as migrações de ingredientes e composição anteriores. Remove vínculos de receitas e exclui logicamente ingredientes e unidades afetados; revise os impactos e obtenha autorização específica antes de aplicar. |
+
+Para instalações anteriores às funcionalidades de consentimento, aplique também [`clients-marketing-consent.sql`](db/migrations/clients-marketing-consent.sql) e depois [`clients-marketing-consent-withdrawal.sql`](db/migrations/clients-marketing-consent-withdrawal.sql), com as tabelas `clients` e `users` existentes. Confirme quais mudanças já foram aplicadas; não repita scripts potencialmente destrutivos sem avaliação. Nenhum desses passos deve ser executado em produção sem autorização.
 
 ## Preparar publicação na Vercel com Neon
 
@@ -148,7 +174,7 @@ Exemplo de corpo para POST ou PUT:
 
 Substitua `"2"` pelo ID de um tipo disponível no seu banco.
 
-O CRUD exige a estrutura da tabela já existente, incluindo os índices únicos de `username` e `email` para usuários não excluídos. O `db/schema.sql` antigo não corresponde a essa estrutura; não o utilize para recriar a tabela atual.
+O CRUD exige a estrutura da tabela já existente, incluindo os índices únicos de `username` e `email` para usuários não excluídos. O `legacy/db/schema.sql` antigo não corresponde a essa estrutura; não o utilize para recriar a tabela atual.
 
 ## API de clientes
 

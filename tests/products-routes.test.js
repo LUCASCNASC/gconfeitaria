@@ -4,8 +4,8 @@ import request from 'supertest'
 import test from 'node:test'
 import { createApp } from '../src/server/app.js'
 import { hashPassword } from '../src/server/passwords.js'
-import { normalizePrice } from '../src/services/product-validation.js'
-import { formatCents, ingredientCents, normalizeMarkup, normalizeQuantity, saleCents } from '../src/services/recipe-price.js'
+import { normalizePrice } from '../src/shared/product-validation.js'
+import { formatCents, ingredientCents, normalizeMarkup, normalizeQuantity, saleCents } from '../src/shared/recipe-price.js'
 
 const password = await hashPassword('senha-de-teste')
 const input = { name: 'Produto teste', code: '', description: '', sale_price: '12,50', cost_price: '3.25', is_active: true, category_id: '1', menu_ids: ['1', '2'] }

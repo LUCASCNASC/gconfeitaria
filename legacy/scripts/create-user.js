@@ -1,8 +1,8 @@
 import 'dotenv/config'
 import bcrypt from 'bcryptjs'
 import { input, password } from '@inquirer/prompts'
-import { pool } from '../src/server/database.js'
-import { normalizeUsername, validateNewUser, validateUsername } from '../src/server/auth-utils.js'
+import { pool } from '../../src/server/database.js'
+import { normalizeUsername, validateNewUser, validateUsername } from '../../src/server/auth-utils.js'
 
 try {
   const username = normalizeUsername(await input({
