@@ -2,12 +2,13 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '../components/AppLayout.vue'
+import ProductPhotoField from '../components/ProductPhotoField.vue'
 import UnsavedChangesDialog from '../components/UnsavedChangesDialog.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { apiUrl, request } from '../services/api.js'
 import { catalogNotice } from '../services/catalog.js'
-import { MAX_PRODUCT_PHOTO_BYTES, normalizePrice } from '../services/product-validation.js'
-import { formatCents, ingredientCents, normalizeMarkup, normalizeQuantity, saleCents } from '../services/recipe-price.js'
+import { MAX_PRODUCT_PHOTO_BYTES, normalizePrice } from '../shared/product-validation.js'
+import { formatCents, ingredientCents, normalizeMarkup, normalizeQuantity, saleCents } from '../shared/recipe-price.js'
 import { handlePriceBeforeInput, handlePriceDeletion, updatePrice } from '../services/product-price-input.js'
 
 const route = useRoute()
@@ -325,16 +326,7 @@ onBeforeUnmount(() => { loadVersion++; photoReadVersion++ })
             </li>
           </ul>
           <p v-if="validation.menu_ids" id="product-menus-error" class="field-error">{{ validation.menu_ids }}</p>
-          <label for="product-photo">Foto do produto</label>
-          <input id="product-photo" type="file" accept=".jpeg,.jpg,.png,image/jpeg,image/png" :aria-invalid="!!(photoError || validation.photo)" aria-describedby="product-photo-help product-photo-error" @change="selectPhoto" />
-          <p id="product-photo-help" class="product-menus-help">Uma foto em JPEG, JPG ou PNG, de até 3 MiB.</p>
-          <p v-if="photoReading" role="status">Carregando foto...</p>
-          <p id="product-photo-error" class="field-error" role="alert">{{ photoError || validation.photo }}</p>
-          <button v-if="photoError" type="button" class="photo-error-dismiss" @click="dismissPhotoError">Descartar seleção inválida</button>
-          <div v-if="photoPreview" class="product-photo-preview">
-            <img :src="photoPreview" alt="Foto do produto" @error="photoError = 'Não foi possível exibir a foto. Selecione outra imagem.'" />
-            <button type="button" class="cancel-button" @click="removePhoto">Remover foto</button>
-          </div>
+          <ProductPhotoField :preview="photoPreview" :error="photoError" :validation-error="validation.photo" :reading="photoReading" @select="selectPhoto" @dismiss="dismissPhotoError" @remove="removePhoto" @preview-error="photoError = 'Não foi possível exibir a foto. Selecione outra imagem.'" />
           <label class="active-control consent-control" for="product-active">
             <input id="product-active" v-model="form.is_active" type="checkbox" />
             <span>Ativo</span>

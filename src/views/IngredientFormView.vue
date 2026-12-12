@@ -6,8 +6,8 @@ import UnsavedChangesDialog from '../components/UnsavedChangesDialog.vue'
 import { useUnsavedChanges } from '../composables/useUnsavedChanges.js'
 import { request } from '../services/api.js'
 import { catalogNotice } from '../services/catalog.js'
-import { normalizePrice } from '../services/product-validation.js'
-import { normalizeQuantity } from '../services/recipe-price.js'
+import { normalizePrice } from '../shared/product-validation.js'
+import { normalizeQuantity } from '../shared/recipe-price.js'
 import { handlePriceBeforeInput, handlePriceDeletion, updatePrice } from '../services/product-price-input.js'
 
 const route = useRoute()

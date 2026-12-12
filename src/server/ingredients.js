@@ -1,6 +1,6 @@
 import express from 'express'
-import { normalizePrice } from '../services/product-validation.js'
-import { normalizeQuantity } from '../services/recipe-price.js'
+import { normalizePrice } from '../shared/product-validation.js'
+import { normalizeQuantity } from '../shared/recipe-price.js'
 
 const validId = (id) => typeof id === 'string' && /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n
 

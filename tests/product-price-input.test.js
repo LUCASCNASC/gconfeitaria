@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { formatPriceInput, handlePriceBeforeInput, handlePriceDeletion, updatePrice } from '../src/services/product-price-input.js'
-import { normalizePrice } from '../src/services/product-validation.js'
+import { normalizePrice } from '../src/shared/product-validation.js'
 
 test('formata a digitação em centavos e permite limpar ou colar valores formatados', () => {
   for (const [input, expected] of [['', ''], ['1', '0,01'], ['12', '0,12'], ['1234', '12,34'], ['R$ 1.234,56', '1234,56'], ['000000', '0,00']]) {
