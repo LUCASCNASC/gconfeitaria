@@ -23,3 +23,9 @@ pnpm-debug.log*
 Thumbs.db
 Desktop.ini
 to-production/
+
+#reversa
+_reversa_sdd/
+.agents/
+.claude/
+.reversa/
