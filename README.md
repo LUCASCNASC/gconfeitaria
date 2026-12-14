@@ -29,8 +29,11 @@ O esquema em `db/empty-database.sql` é exclusivo para preparar um banco novo e 
 | 6 | [`product-ingredients.sql`](db/migrations/product-ingredients.sql) | Requer `products`, `ingredients` e o preço de custo dos ingredientes; cria a composição. |
 | 7 | [`product-markup.sql`](db/migrations/product-markup.sql) | Requer `products`; adiciona markup com padrão zero. O preço de venda retornado pela nova API passa a ser calculado a partir do custo. |
 | 8 | [`remove-unmeasured-units.sql`](db/migrations/remove-unmeasured-units.sql) | Requer as migrações de ingredientes e composição anteriores. Remove vínculos de receitas e exclui logicamente ingredientes e unidades afetados; revise os impactos e obtenha autorização específica antes de aplicar. |
+| 9 | [`catalog-names.sql`](db/migrations/catalog-names.sql) | Exige categorias, marcas e menus existentes; cria índices únicos por nome exato entre registros não excluídos. Falha sem alterar dados se houver duplicatas ou se os índices já existirem. |
 
 Para instalações anteriores às funcionalidades de consentimento, aplique também [`clients-marketing-consent.sql`](db/migrations/clients-marketing-consent.sql) e depois [`clients-marketing-consent-withdrawal.sql`](db/migrations/clients-marketing-consent-withdrawal.sql), com as tabelas `clients` e `users` existentes. Confirme quais mudanças já foram aplicadas; não repita scripts potencialmente destrutivos sem avaliação. Nenhum desses passos deve ser executado em produção sem autorização.
+
+Antes de aplicar `catalog-names.sql`, confira os nomes duplicados não excluídos em cada catálogo, respeitando a comparação exata, e resolva-os manualmente após validação. A migração não altera nem exclui registros. Os índices reforçam a unicidade também contra escritas externas à API.
 
 ## Preparar publicação na Vercel com Neon
 
@@ -99,6 +102,8 @@ No dashboard, abra o menu lateral para acessar **Usuários**. A listagem inclui 
 
 O menu **Produtos** contém as opções Cadastro, Categorias e Menus. Usuários autenticados podem listar, cadastrar, editar e excluir logicamente esses registros; novos registros são ativos por padrão. Em categorias e menus, o nome é obrigatório (até 100 caracteres em categorias e 150 em menus); a descrição é opcional, limitada a 150 caracteres em menus. O campo de descrição pode ser redimensionado verticalmente. Os formulários avisam sobre alterações não salvas.
 
+Categorias, marcas e menus não podem ter nomes exatamente iguais entre registros não excluídos; maiúsculas e minúsculas são distintas, e nomes excluídos podem ser reutilizados. Não é possível excluir um catálogo enquanto houver produtos ou ingredientes não excluídos vinculados. Ao editar produtos e ingredientes, reative manualmente os itens inativos vinculados ou substitua-os/remova-os antes de salvar.
+
 A API `/api/menus` oferece GET (lista e item), POST, PUT e DELETE para usuários autenticados. POST aceita `name`, `description` e `is_active` (opcional, padrão `true`); PUT exige `name` e `is_active` e aceita `description`. IDs são strings e DELETE retorna `204`. Os registros usam a tabela `menus` e a coluna de status `is_active`.
 
 A API `/api/categories` oferece as mesmas operações e regras de autenticação, usando a tabela `categories` e retornando `category` ou `categories`. O status usa a coluna `is_active`; o nome aceita até 100 caracteres e a descrição é armazenada como texto. O limite geral do corpo JSON da API é de 10 KB.
@@ -125,7 +130,7 @@ Na aba **Preço**, ingredientes ativos com preço, fator e unidade da receita po
 
 Exemplo de bolo: farinha de R$ 20,00 por pacote de 10 kg usa unidade na receita grama e fator 10000; 800 g custam R$ 1,60. Ovos de R$ 10,00 por dúzia usam unidade e fator 12; 3 ovos custam R$ 2,50. Leite de R$ 3,00 por litro usa mililitro e fator 1000; 600 ml custam R$ 1,80. O custo total é R$ 5,90. O fator é a quantidade total do pacote na unidade da receita, não apenas a conversão de uma unidade do pacote.
 
-POST e PUT aceitam `ingredients` como lista de objetos `{ "ingredient_id": "1", "quantity": "0,500" }`, sem IDs repetidos. Omitir a lista ou um preço em PUT preserva o valor correspondente; uma lista vazia remove a composição e limpa seu custo, e `null` limpa um preço. Ingredientes vinculados a produtos não excluídos não podem ser excluídos, perder o preço ou o fator, nem mudar de unidade já cadastrada; inativá-los exige `confirm_inactivation: true`. `GET /api/ingredients/:id/recipes` lista produtos associados. Alterar preço ou fator atualiza os custos nas próximas consultas.
+POST e PUT aceitam `ingredients` como lista de objetos `{ "ingredient_id": "1", "quantity": "0,500" }`, sem IDs repetidos. Omitir a lista ou um preço em PUT preserva o valor correspondente; uma lista vazia remove a composição e limpa seu custo, e `null` limpa um preço. Ingredientes vinculados a qualquer produto, inclusive excluído, não podem ser excluídos. Quando vinculados a produtos não excluídos, também não podem perder o preço ou o fator nem mudar de unidade já cadastrada; inativá-los exige `confirm_inactivation: true`. `GET /api/ingredients/:id/recipes` lista produtos não excluídos associados. Alterar preço ou fator atualiza os custos nas próximas consultas.
 
 Receitas existentes passam a usar o novo cálculo com suas quantidades anteriores, sem convertê-las automaticamente. Se algum ingrediente não tiver preço, fator válido ou unidade da receita, o custo da receita é retornado como `null` com `cost_calculation_incomplete: true` e aparece como indisponível até corrigir os dados. Revise as quantidades e unidades existentes antes de utilizar os custos.
 
@@ -201,7 +206,7 @@ Os endpoints de clientes abaixo exigem sessão autenticada e papel `ADMIN` ou `A
 | GET | `/api/sex` | Lista as opções existentes em `{ "options": [{ "id": "1", "name": "..." }] }`. |
 | GET | `/api/sexual-orientations` | Lista as opções de orientação sexual no mesmo formato. |
 
-No POST são obrigatórios `name`, `birth_date` (`AAAA-MM-DD`), `sex_id`, `telefone` e uma lista `addresses` não vazia. `marketing_consent` é opcional, deve ser booleano e assume `false` quando omitido. No PUT, o campo também é opcional: se omitido, o estado atual é preservado; `false` registra a retirada e `true` registra a autorização. É possível atualizar somente o consentimento. Os campos opcionais são `social_name`, `sexual_orientation_id`, `cpf` e `email`. Cada endereço exige `cep`, `city`, `state` (sigla de estado brasileiro), `street`, `neighborhood` e `number`; `complement` e `reference_point` são opcionais. IDs são strings. Sexo e orientação, quando informados, devem existir nas tabelas correspondentes.
+No POST são obrigatórios `name`, `birth_date` (`AAAA-MM-DD`), `sex_id`, `telefone` e uma lista `addresses` não vazia. A data de nascimento não pode ser futura, considerando o horário de Brasília (`America/Sao_Paulo`). `marketing_consent` é opcional, deve ser booleano e assume `false` quando omitido. No PUT, o campo também é opcional: se omitido, o estado atual é preservado; `false` registra a retirada e `true` registra a autorização. É possível atualizar somente o consentimento. Os campos opcionais são `social_name`, `sexual_orientation_id`, `cpf` e `email`. Cada endereço exige `cep`, `city`, `state` (sigla de estado brasileiro), `street`, `neighborhood` e `number`; `complement` e `reference_point` são opcionais. IDs são strings. Sexo e orientação, quando informados, devem existir nas tabelas correspondentes.
 
 CEP aceita oito dígitos com ou sem hífen; CPF aceita onze dígitos com ou sem pontuação e é único entre clientes não excluídos. Ambos são salvos somente com dígitos; o CPF é validado apenas quanto ao formato, não aos dígitos verificadores.
 

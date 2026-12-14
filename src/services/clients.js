@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { birthDateError } from '../shared/birth-date.js'
 
 export const clientNotice = ref('')
 
@@ -38,8 +39,8 @@ export function personalErrors(form) {
     if (!String(form[field] ?? '').trim()) errors[field] = 'Campo obrigatório'
   }
   if (form.birth_date && !errors.birth_date) {
-    const date = /^\d{4}-\d{2}-\d{2}$/.test(form.birth_date) ? new Date(`${form.birth_date}T00:00:00Z`) : new Date(NaN)
-    if (form.birth_date.startsWith('0000-') || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== form.birth_date) errors.birth_date = 'Informe uma data válida.'
+    const error = birthDateError(form.birth_date)
+    if (error) errors.birth_date = error
   }
   if (form.cpf && !/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(form.cpf.trim())) errors.cpf = 'Informe 11 dígitos, com ou sem pontuação.'
   if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) errors.email = 'Informe um e-mail válido.'

@@ -8,13 +8,23 @@ import { hashPassword } from '../src/server/passwords.js'
 const password = await hashPassword('senha-de-teste')
 const brand = { id: '5', name: 'Marca teste', description: null, is_active: true, created_at: '2026-01-01T12:00:00.000Z' }
 
-function setup(query = async () => ({ rows: [] })) {
+function setup(query = async () => ({ rows: [] }), checks = {}) {
+  const db = {
+    async query(sql, params) {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql) || sql.startsWith('LOCK TABLE')) return { rows: [] }
+      if (sql.startsWith('SELECT 1 FROM brands')) return checks.name ? checks.name(sql, params) : { rows: [] }
+      if (sql.startsWith('SELECT 1 FROM ingredients')) return checks.references ? checks.references(sql, params) : { rows: [] }
+      return query(sql, params)
+    },
+    release() {},
+  }
   const pool = {
     async query(sql, params) {
       if (sql.includes('lower(u.username)')) return { rows: [{ id: '7', username: 'teste', password, is_active: true, role: 'ATENDENTE' }] }
       if (sql.startsWith('SELECT u.id, u.username, u.password')) return { rows: [{ id: '7', username: 'teste', password, role: 'ATENDENTE' }] }
       return query(sql, params)
     },
+    async connect() { return db },
   }
   return createApp({ pool, sessionStore: new session.MemoryStore(), sessionSecret: 'test-secret-with-more-than-32-characters' })
 }
@@ -62,4 +72,24 @@ test('IDs inválidos e marcas ausentes são rejeitados', async () => {
   assert.equal((await agent.get('/api/brands/5')).status, 404)
   assert.equal((await agent.put('/api/brands/5').send({ name: 'Teste', is_active: true })).status, 404)
   assert.equal((await agent.delete('/api/brands/5')).status, 404)
+})
+
+test('exclusão considera vínculos atuais e legados de ingredientes não excluídos', async () => {
+  let linked = true
+  const agent = await login(setup(async (sql) => {
+    if (sql.startsWith('SELECT id FROM brands') || sql.startsWith('UPDATE brands')) return { rows: [brand] }
+    return { rows: [] }
+  }, {
+    references: async (sql) => {
+      assert.match(sql, /i\.deleted_at IS NULL/)
+      assert.match(sql, /i\.id_brand = \$1/)
+      assert.match(sql, /ingredient_brands/)
+      return { rows: linked ? [{}] : [] }
+    },
+  }))
+  const blocked = await agent.delete('/api/brands/5')
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.body.error, /ingredientes/)
+  linked = false
+  assert.equal((await agent.delete('/api/brands/5')).status, 204)
 })

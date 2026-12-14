@@ -94,6 +94,16 @@ test('valida campos obrigatórios, datas, formatos e endereços antes de gravar'
   assert.equal((await agent.put('/api/clients/1').send({ marketing_consent: true, addresses: [{ ...address, id: '1' }, { ...address, id: '1' }] })).status, 400)
 })
 
+test('rejeita data de nascimento futura no cadastro e na edição', async () => {
+  const agent = await login(setup(async () => { throw new Error('Data futura não deve acessar o banco') }))
+  const created = await agent.post('/api/clients').send({ ...input, birth_date: '9999-12-31' })
+  const updated = await agent.put('/api/clients/1').send({ birth_date: '9999-12-31' })
+  assert.equal(created.status, 400)
+  assert.equal(updated.status, 400)
+  assert.match(created.body.error, /futuro/)
+  assert.match(updated.body.error, /futuro/)
+})
+
 test('POST sem opt-in cria o cliente sem marcar consentimento', async () => {
   const calls = []
   const agent = await login(setup(async (sql, params) => {

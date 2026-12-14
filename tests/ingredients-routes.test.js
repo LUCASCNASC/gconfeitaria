@@ -87,6 +87,39 @@ test('referência ausente reverte a transação e item ausente retorna 404', asy
   assert.equal((await agent.delete('/api/ingredients/5')).status, 404)
 })
 
+test('marca inativa bloqueia o ingrediente até ser reativada ou removida', async () => {
+  const agent = await login(setup(async (sql) => {
+    if (sql.startsWith('SELECT id FROM measurement_unit')) return { rows: [{ id: '1' }] }
+    if (sql.startsWith('SELECT id FROM brands')) {
+      assert.match(sql, /is_active = true.*FOR SHARE/)
+      return { rows: [] }
+    }
+    return { rows: [] }
+  }))
+  const response = await agent.post('/api/ingredients').send(input)
+  assert.equal(response.status, 400)
+  assert.match(response.body.error, /Reative-as ou remova-as/)
+})
+
+test('produto excluído ainda impede excluir ingrediente, sem bloquear a edição', async () => {
+  const calls = []
+  const agent = await login(setup(async (sql, params) => {
+    calls.push({ sql, params })
+    if (sql.startsWith('SELECT id FROM ingredients')) return { rows: [{ id: '5' }] }
+    if (sql.startsWith('SELECT id, id_measurement_unit')) return { rows: [{ id: '5', measurement_unit_id: '1', is_active: true }] }
+    if (sql.startsWith('SELECT p.id::text AS id, p.name')) return { rows: params[1] ? [{ id: '10', name: 'Bolo', deleted: true }] : [] }
+    if (sql.startsWith('SELECT id FROM measurement_unit')) return { rows: [{ id: '1' }] }
+    if (sql.startsWith('SELECT id FROM brands')) return { rows: params[0].map((id) => ({ id })) }
+    if (sql.startsWith('SELECT i.id')) return { rows: [{ id: '5', brands: [] }] }
+    return { rows: [] }
+  }))
+  const blocked = await agent.delete('/api/ingredients/5')
+  assert.equal(blocked.status, 409)
+  assert.equal(blocked.body.recipes[0].deleted, true)
+  assert.equal((await agent.put('/api/ingredients/5').send(input)).status, 200)
+  assert.deepEqual(calls.filter(({ sql }) => sql.startsWith('SELECT p.id::text AS id, p.name')).map(({ params }) => params[1]), [true, false])
+})
+
 test('preço de custo é opcional, validado e preservado ou removido explicitamente', async () => {
   const calls = []
   const agent = await login(setup(async (sql, params) => {

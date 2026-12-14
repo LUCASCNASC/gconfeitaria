@@ -8,13 +8,23 @@ import { hashPassword } from '../src/server/passwords.js'
 const password = await hashPassword('senha-de-teste')
 const menu = { id: '5', name: 'Menu teste', description: null, is_active: true, created_at: '2026-01-01T12:00:00.000Z' }
 
-function setup(query = async () => ({ rows: [] })) {
+function setup(query = async () => ({ rows: [] }), checks = {}) {
+  const db = {
+    async query(sql, params) {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql) || sql.startsWith('LOCK TABLE')) return { rows: [] }
+      if (sql.startsWith('SELECT 1 FROM menus')) return checks.name ? checks.name(sql, params) : { rows: [] }
+      if (sql.startsWith('SELECT 1 FROM menu_procuct')) return checks.references ? checks.references(sql, params) : { rows: [] }
+      return query(sql, params)
+    },
+    release() {},
+  }
   const pool = {
     async query(sql, params) {
       if (sql.includes('lower(u.username)')) return { rows: [{ id: '7', username: 'teste', password, is_active: true, role: 'ATENDENTE' }] }
       if (sql.startsWith('SELECT u.id, u.username, u.password')) return { rows: [{ id: '7', username: 'teste', password, role: 'ATENDENTE' }] }
       return query(sql, params)
     },
+    async connect() { return db },
   }
   return createApp({ pool, sessionStore: new session.MemoryStore(), sessionSecret: 'test-secret-with-more-than-32-characters' })
 }
@@ -74,4 +84,22 @@ test('retorna 404 para menu ausente ou já excluído', async () => {
   assert.equal((await agent.get('/api/menus/5')).status, 404)
   assert.equal((await agent.put('/api/menus/5').send({ name: 'Teste', is_active: true })).status, 404)
   assert.equal((await agent.delete('/api/menus/5')).status, 404)
+})
+
+test('exclusão de menu bloqueia vínculos não excluídos com produtos não excluídos', async () => {
+  let linked = true
+  const agent = await login(setup(async (sql) => {
+    if (sql.startsWith('SELECT id FROM menus') || sql.startsWith('UPDATE menus')) return { rows: [menu] }
+    return { rows: [] }
+  }, {
+    references: async (sql) => {
+      assert.match(sql, /mp\.deleted_at IS NULL AND p\.deleted_at IS NULL/)
+      return { rows: linked ? [{}] : [] }
+    },
+  }))
+  const blocked = await agent.delete('/api/menus/5')
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.body.error, /produtos/)
+  linked = false
+  assert.equal((await agent.delete('/api/menus/5')).status, 204)
 })

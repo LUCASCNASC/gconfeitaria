@@ -52,7 +52,7 @@ const unavailableMenus = ref([])
 const unavailableCategory = ref(null)
 const menuOptions = computed(() => [...menus.value, ...unavailableMenus.value])
 const selectedMenus = computed(() => form.menu_ids.map((id) => menuOptions.value.find((menu) => menu.id === id)).filter(Boolean))
-const availableMenus = computed(() => menus.value.filter((menu) => !form.menu_ids.includes(menu.id)))
+const availableMenus = computed(() => menus.value.filter((menu) => menu.is_active && !form.menu_ids.includes(menu.id)))
 const categoryOptions = computed(() => unavailableCategory.value ? [...categories.value, unavailableCategory.value] : categories.value)
 const loading = ref(true)
 const ready = ref(false)
@@ -140,12 +140,15 @@ function validate() {
   if (form.ingredients.some((item) => !normalizeQuantity(item.quantity) || !ingredientReady(ingredientById(item.ingredient_id)))) {
     validation.ingredients = 'Informe quantidades válidas e cadastre preço, fator de conversão e unidade na receita para cada ingrediente, ou remova-o.'
   }
+  if (form.ingredients.some((item) => !ingredientById(item.ingredient_id)?.is_active)) {
+    validation.ingredients = 'Reative os ingredientes inativos ou remova os indisponíveis antes de salvar.'
+  }
   if (!normalizeMarkup(form.markup)) validation.markup = 'Informe um percentual não negativo com até duas casas decimais.'
   if (!form.category_id) validation.category_id = 'Campo obrigatório'
-  else if (!categories.value.some((category) => category.id === form.category_id)) validation.category_id = 'Selecione uma categoria disponível.'
+  else if (!categories.value.some((category) => category.id === form.category_id && category.is_active)) validation.category_id = 'Reative a categoria inativa ou selecione uma categoria ativa.'
   if (!form.menu_ids.length) validation.menu_ids = 'Selecione pelo menos um menu.'
-  else if (form.menu_ids.length > 2 || form.menu_ids.some((id) => !menus.value.some((menu) => menu.id === id))) {
-    validation.menu_ids = 'Selecione até dois menus disponíveis.'
+  else if (form.menu_ids.length > 2 || form.menu_ids.some((id) => !menus.value.some((menu) => menu.id === id && menu.is_active))) {
+    validation.menu_ids = 'Reative ou remova os menus inativos ou indisponíveis e selecione até dois menus ativos.'
   }
   if (photoError.value) validation.photo = photoError.value
   if (Object.keys(validation).length) activeTab.value = Object.keys(validation).every((key) => ['ingredients', 'markup'].includes(key)) ? 'price' : 'details'
@@ -310,7 +313,7 @@ onBeforeUnmount(() => { loadVersion++; photoReadVersion++ })
           <label for="product-category">Categoria *</label>
           <select id="product-category" v-model="form.category_id" required :aria-invalid="!!validation.category_id" :aria-describedby="validation.category_id ? 'product-category-error' : undefined">
             <option value="">Selecione uma categoria</option>
-            <option v-for="category in categoryOptions" :key="category.id" :value="category.id" :disabled="category.unavailable">{{ category.name }}{{ category.unavailable ? ' (excluída)' : category.is_active ? '' : ' (inativa)' }}</option>
+            <option v-for="category in categoryOptions" :key="category.id" :value="category.id" :disabled="category.unavailable || !category.is_active">{{ category.name }}{{ category.unavailable ? ' (excluída)' : category.is_active ? '' : ' (inativa)' }}</option>
           </select>
           <p v-if="validation.category_id" id="product-category-error" class="field-error">{{ validation.category_id }}</p>
           <label for="product-menus">Menus *</label>
