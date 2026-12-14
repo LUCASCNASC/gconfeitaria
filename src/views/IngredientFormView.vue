@@ -22,7 +22,7 @@ const unavailableUnit = ref(null)
 const unavailableRecipeUnit = ref(null)
 const brandOptions = computed(() => [...brands.value, ...unavailableBrands.value])
 const selectedBrands = computed(() => form.brand_ids.map((id) => brandOptions.value.find((brand) => brand.id === id)).filter(Boolean))
-const availableBrands = computed(() => brands.value.filter((brand) => !form.brand_ids.includes(brand.id)))
+const availableBrands = computed(() => brands.value.filter((brand) => brand.is_active && !form.brand_ids.includes(brand.id)))
 const unitOptions = computed(() => unavailableUnit.value ? [...units.value, unavailableUnit.value] : units.value)
 const recipeUnitOptions = computed(() => unavailableRecipeUnit.value ? [...units.value, unavailableRecipeUnit.value] : units.value)
 const loading = ref(true)
@@ -104,8 +104,8 @@ async function save(confirmInactivation = false) {
   if (form.recipe_measurement_unit_id && !units.value.some((unit) => unit.id === form.recipe_measurement_unit_id)) {
     validation.recipe_measurement_unit_id = 'Selecione uma unidade de medida disponível.'
   }
-  if (form.brand_ids.length > 10 || form.brand_ids.some((id) => !brands.value.some((brand) => brand.id === id))) {
-    validation.brand_ids = 'Selecione até dez marcas disponíveis.'
+  if (form.brand_ids.length > 10 || form.brand_ids.some((id) => !brands.value.some((brand) => brand.id === id && brand.is_active))) {
+    validation.brand_ids = 'Reative ou remova marcas inativas ou excluídas. Selecione até dez marcas ativas.'
   }
   if (Object.keys(validation).length) return
   submitting.value = true
@@ -230,7 +230,7 @@ onBeforeUnmount(() => { loadVersion++ })
         <h2 id="delete-ingredient-title">{{ relatedRecipes.length ? 'Ingrediente em receitas' : 'Confirmar exclusão' }}</h2>
         <template v-if="relatedRecipes.length">
           <p>O ingrediente <strong>{{ form.name }}</strong> não pode ser excluído porque faz parte das receitas:</p>
-          <ul><li v-for="recipe in relatedRecipes" :key="recipe.id">{{ recipe.name }}</li></ul>
+          <ul><li v-for="recipe in relatedRecipes" :key="recipe.id">{{ recipe.name }}{{ recipe.deleted ? ' (produto excluído)' : '' }}</li></ul>
         </template>
         <template v-else>
           <p>Deseja excluir o ingrediente <strong>{{ form.name }}</strong>? Ele não aparecerá mais na lista.</p>

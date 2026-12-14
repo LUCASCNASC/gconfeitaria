@@ -48,11 +48,11 @@ function parseInput(body) {
     confirm_inactivation: body.confirm_inactivation === true }
 }
 
-async function ingredientRecipes(db, id) {
+async function ingredientRecipes(db, id, includeDeleted = false) {
   const result = await db.query(
-    `SELECT p.id::text AS id, p.name FROM product_ingredients pi
+    `SELECT p.id::text AS id, p.name, (p.deleted_at IS NOT NULL) AS deleted FROM product_ingredients pi
      JOIN products p ON p.id = pi.product_id
-     WHERE pi.ingredient_id = $1 AND p.deleted_at IS NULL ORDER BY p.name, p.id`, [id],
+     WHERE pi.ingredient_id = $1 AND ($2::boolean OR p.deleted_at IS NULL) ORDER BY p.name, p.id`, [id, includeDeleted],
   )
   return result.rows
 }
@@ -79,8 +79,8 @@ async function validateReferences(db, data) {
     const recipeUnit = await db.query('SELECT id FROM measurement_unit WHERE id = $1 AND deleted_at IS NULL FOR SHARE', [data.recipe_measurement_unit_id])
     if (!recipeUnit.rows.length) throw new IngredientError(400, 'Selecione uma unidade de medida disponível para a receita.')
   }
-  const brands = await db.query('SELECT id FROM brands WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY id FOR SHARE', [data.brand_ids])
-  if (brands.rows.length !== data.brand_ids.length) throw new IngredientError(400, 'Selecione marcas disponíveis.')
+  const brands = await db.query('SELECT id FROM brands WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL AND is_active = true ORDER BY id FOR SHARE', [data.brand_ids])
+  if (brands.rows.length !== data.brand_ids.length) throw new IngredientError(400, 'Há marcas inativas ou indisponíveis. Reative-as ou remova-as antes de salvar.')
 }
 
 async function readIngredients(db, id) {
@@ -195,8 +195,8 @@ export function createIngredientsRouter(pool) {
       await transaction(pool, async (db) => {
         const current = await db.query('SELECT id FROM ingredients WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [req.params.id])
         if (!current.rows.length) throw new IngredientError(404, 'Ingrediente não encontrado.')
-        const recipes = await ingredientRecipes(db, req.params.id)
-        if (recipes.length) throw new IngredientError(409, 'Este ingrediente não pode ser excluído porque faz parte de receitas.', recipes, 'ingredient_in_use')
+        const recipes = await ingredientRecipes(db, req.params.id, true)
+        if (recipes.length) throw new IngredientError(409, 'Este ingrediente não pode ser excluído porque está vinculado a produtos, inclusive excluídos. Remova os vínculos quando possível.', recipes, 'ingredient_in_use')
         await db.query('UPDATE ingredients SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING id', [req.params.id])
       })
       res.status(204).end()

@@ -78,10 +78,10 @@ function parsePhoto(value) {
 }
 
 async function validateReferences(db, data) {
-  const category = await db.query('SELECT id FROM categories WHERE id = $1 AND deleted_at IS NULL FOR SHARE', [data.category_id])
-  if (!category.rows.length) throw new ProductError(400, 'Selecione uma categoria disponível.')
-  const menus = await db.query('SELECT id FROM menus WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL ORDER BY id FOR SHARE', [data.menu_ids])
-  if (menus.rows.length !== data.menu_ids.length) throw new ProductError(400, 'Selecione menus disponíveis.')
+  const category = await db.query('SELECT id FROM categories WHERE id = $1 AND deleted_at IS NULL AND is_active = true FOR SHARE', [data.category_id])
+  if (!category.rows.length) throw new ProductError(400, 'A categoria está inativa ou indisponível. Reative-a ou selecione outra categoria.')
+  const menus = await db.query('SELECT id FROM menus WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL AND is_active = true ORDER BY id FOR SHARE', [data.menu_ids])
+  if (menus.rows.length !== data.menu_ids.length) throw new ProductError(400, 'Há menus inativos ou indisponíveis. Reative-os ou selecione outros menus.')
 }
 
 async function readProducts(db, id) {
@@ -130,18 +130,27 @@ async function readProducts(db, id) {
 }
 
 async function replaceIngredients(db, productId, ingredients) {
-  if (ingredients === undefined) return
+  if (ingredients === undefined) {
+    const current = await db.query(
+      `SELECT i.is_active, i.deleted_at FROM product_ingredients pi
+       JOIN ingredients i ON i.id = pi.ingredient_id WHERE pi.product_id = $1 ORDER BY i.id FOR SHARE OF i`, [productId],
+    )
+    if (current.rows.some((row) => row.is_active === false || row.deleted_at)) {
+      throw new ProductError(400, 'Há ingredientes inativos ou indisponíveis na receita. Reative-os ou remova-os antes de salvar.')
+    }
+    return
+  }
   const ids = ingredients.map((item) => item.ingredient_id)
   if (ids.length) {
     const result = await db.query(
       `SELECT i.id::text AS id, i.cost_price::text AS cost_price, i.conversion_factor::text AS conversion_factor,
          ru.id::text AS recipe_measurement_unit_id FROM ingredients i
        LEFT JOIN measurement_unit ru ON ru.id = i.id_recipe_measurement_unit AND ru.deleted_at IS NULL
-       WHERE i.id = ANY($1::bigint[]) AND i.deleted_at IS NULL ORDER BY i.id FOR SHARE OF i`, [ids],
+       WHERE i.id = ANY($1::bigint[]) AND i.deleted_at IS NULL AND i.is_active = true ORDER BY i.id FOR SHARE OF i`, [ids],
     )
     if (result.rows.length !== ids.length || result.rows.some((row) =>
       !normalizePrice(row.cost_price) || !normalizeQuantity(row.conversion_factor) || !row.recipe_measurement_unit_id)) {
-      throw new ProductError(400, 'Selecione ingredientes disponíveis com preço de custo, fator de conversão e unidade para a receita.')
+      throw new ProductError(400, 'Verifique os ingredientes: reative os inativos ou remova-os e informe preço de custo, fator de conversão e unidade para a receita.')
     }
   } else {
     await db.query(

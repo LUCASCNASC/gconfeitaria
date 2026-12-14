@@ -1,4 +1,5 @@
 import express from 'express'
+import { birthDateError } from '../shared/birth-date.js'
 
 const clientFields = {
   name: { max: 150, required: true },
@@ -56,8 +57,8 @@ function validateFields(input, definitions, partial = false) {
     if (rules.id && !validId(value)) throw new ClientError(400, `O campo ${field} deve ser um ID válido.`)
     if (rules.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new ClientError(400, 'Informe um e-mail válido.')
     if (rules.date) {
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : new Date(NaN)
-      if (value.startsWith('0000-') || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) throw new ClientError(400, 'Informe uma data de nascimento válida no formato AAAA-MM-DD.')
+      const error = birthDateError(value)
+      if (error) throw new ClientError(400, error)
     }
     if (rules.cpf) {
       if (!/^(?:\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$/.test(value)) throw new ClientError(400, 'Informe o CPF com 11 dígitos, com ou sem pontuação.')

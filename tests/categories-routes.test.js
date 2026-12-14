@@ -8,13 +8,23 @@ import { hashPassword } from '../src/server/passwords.js'
 const password = await hashPassword('senha-de-teste')
 const category = { id: '5', name: 'Categoria teste', description: null, is_active: true, created_at: '2026-01-01T12:00:00.000Z' }
 
-function setup(query = async () => ({ rows: [] })) {
+function setup(query = async () => ({ rows: [] }), checks = {}) {
+  const db = {
+    async query(sql, params) {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql) || sql.startsWith('LOCK TABLE')) return { rows: [] }
+      if (sql.startsWith('SELECT 1 FROM categories')) return checks.name ? checks.name(sql, params) : { rows: [] }
+      if (sql.startsWith('SELECT 1 FROM products')) return checks.references ? checks.references(sql, params) : { rows: [] }
+      return query(sql, params)
+    },
+    release() {},
+  }
   const pool = {
     async query(sql, params) {
       if (sql.includes('lower(u.username)')) return { rows: [{ id: '7', username: 'teste', password, is_active: true, role: 'ATENDENTE' }] }
       if (sql.startsWith('SELECT u.id, u.username, u.password')) return { rows: [{ id: '7', username: 'teste', password, role: 'ATENDENTE' }] }
       return query(sql, params)
     },
+    async connect() { return db },
   }
   return createApp({ pool, sessionStore: new session.MemoryStore(), sessionSecret: 'test-secret-with-more-than-32-characters' })
 }
@@ -68,4 +78,31 @@ test('retorna erros para ID inválido e categoria ausente ou excluída', async (
   assert.equal((await agent.get('/api/categories/5')).status, 404)
   assert.equal((await agent.put('/api/categories/5').send({ name: 'Teste', is_active: true })).status, 404)
   assert.equal((await agent.delete('/api/categories/5')).status, 404)
+})
+
+test('bloqueia nome duplicado exato e exclusão com produtos vinculados', async () => {
+  let linked = true
+  const agent = await login(setup(async (sql) => {
+    if (sql.startsWith('SELECT id FROM categories')) return { rows: [category] }
+    if (sql.startsWith('INSERT INTO categories')) return { rows: [category] }
+    if (sql.startsWith('UPDATE categories')) return { rows: [category] }
+    return { rows: [] }
+  }, {
+    name: async (sql, params) => {
+      assert.match(sql, /COLLATE "C".*deleted_at IS NULL/)
+      return { rows: params[0] === 'Bolos' && params[1] !== '5' ? [{}] : [] }
+    },
+    references: async (sql) => {
+      assert.match(sql, /category_id = \$1 AND deleted_at IS NULL/)
+      return { rows: linked ? [{}] : [] }
+    },
+  }))
+  assert.equal((await agent.post('/api/categories').send({ name: 'Bolos' })).status, 409)
+  assert.equal((await agent.post('/api/categories').send({ name: 'bolos' })).status, 201)
+  assert.equal((await agent.put('/api/categories/5').send({ name: 'Bolos', is_active: true })).status, 200)
+  const blocked = await agent.delete('/api/categories/5')
+  assert.equal(blocked.status, 409)
+  assert.match(blocked.body.error, /produtos/)
+  linked = false
+  assert.equal((await agent.delete('/api/categories/5')).status, 204)
 })

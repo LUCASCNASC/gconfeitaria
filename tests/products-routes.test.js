@@ -181,6 +181,51 @@ test('referência ausente impede gravação e desfaz transação', async () => {
   assert.equal(calls.some((sql) => sql.startsWith('INSERT INTO products')), false)
 })
 
+test('impede salvar produto com categoria, menu ou ingrediente inativo', async () => {
+  let inactive = 'category'
+  const calls = []
+  const agent = await login(setup(async (sql) => {
+    calls.push(sql)
+    if (sql.startsWith('SELECT id FROM categories')) {
+      assert.match(sql, /is_active = true.*FOR SHARE/)
+      return { rows: inactive === 'category' ? [] : [{ id: '1' }] }
+    }
+    if (sql.startsWith('SELECT id FROM menus')) {
+      assert.match(sql, /is_active = true.*FOR SHARE/)
+      return { rows: inactive === 'menu' ? [{ id: '1' }] : [{ id: '1' }, { id: '2' }] }
+    }
+    if (sql.startsWith('SELECT i.id::text AS id, i.cost_price')) {
+      assert.match(sql, /i\.is_active = true.*FOR SHARE OF i/)
+      return { rows: inactive === 'ingredient' ? [] : [{ id: '3', cost_price: '10.00', conversion_factor: '1', recipe_measurement_unit_id: '1' }] }
+    }
+    if (sql.startsWith('INSERT INTO products')) return { rows: [{ id: '5' }] }
+    if (sql.startsWith('SELECT p.id')) return { rows: [{ id: '5' }] }
+    return { rows: [] }
+  }))
+  const data = { ...input, ingredients: [{ ingredient_id: '3', quantity: '1' }] }
+  for (const [type, message] of [['category', /categoria/], ['menu', /menus/], ['ingredient', /ingredientes/]]) {
+    inactive = type
+    const response = await agent.post('/api/products').send(data)
+    assert.equal(response.status, 400)
+    assert.match(response.body.error, message)
+    assert.equal(calls.at(-1), 'ROLLBACK')
+  }
+  inactive = ''
+  assert.equal((await agent.post('/api/products').send(data)).status, 201)
+})
+
+test('edição sem lista de ingredientes não preserva silenciosamente ingrediente inativo', async () => {
+  const agent = await login(setup(async (sql) => {
+    if (sql.startsWith('SELECT id FROM products') || sql.startsWith('SELECT id FROM categories')) return { rows: [{ id: '1' }] }
+    if (sql.startsWith('SELECT id FROM menus')) return { rows: [{ id: '1' }, { id: '2' }] }
+    if (sql.startsWith('SELECT i.is_active')) return { rows: [{ is_active: false, deleted_at: null }] }
+    return { rows: [] }
+  }))
+  const response = await agent.put('/api/products/5').send(input)
+  assert.equal(response.status, 400)
+  assert.match(response.body.error, /Reative-os ou remova-os/)
+})
+
 test('retorna 404 para produto ausente e não atualiza vínculos', async () => {
   const calls = []
   const agent = await login(setup(async (sql) => { calls.push(sql); return { rows: [] } }))
