@@ -118,24 +118,13 @@ form input::placeholder { color: #b9afaa; }
 .confirm-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 24px; }
 .cancel-button { border: 1px solid #e8dfd9; border-radius: 8px; background: #fff; color: #805047; padding: 14px 18px; font-weight: 700; }
 .cancel-button:disabled { cursor: wait; opacity: .7; }
-.form-success { color: #397455; font-size: 13px; margin: 14px 0 0; }
 .success-toast { position: fixed; top: 20px; right: 20px; z-index: 10; display: flex; align-items: flex-start; gap: 16px; width: min(360px, calc(100vw - 40px)); padding: 18px 20px; border: 1px solid #a8d7b8; border-radius: 12px; background: #edf7f0; box-shadow: 0 8px 24px #263e302b; color: #276344; }
 .success-toast p { flex: 1; margin: 0; font-size: 14px; font-weight: 700; line-height: 1.5; }
 .success-toast button { border: 0; padding: 0 2px; background: transparent; color: inherit; font-size: 22px; line-height: 1; }
-.users-section { max-width: 680px; margin-top: 40px; }
-.users-section h2 { font-size: 25px; margin: 0; }
-.users-description { color: #8d817d; font-size: 14px; line-height: 1.6; }
-.users-list { list-style: none; margin: 20px 0 0; padding: 0; border: 1px solid #eee4de; border-radius: 14px; background: #fff; }
-.user-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; }
-.user-row + .user-row { border-top: 1px solid #eee4de; }
-.user-info { display: grid; gap: 5px; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
-.user-info span { color: #8d817d; font-size: 13px; }
-.user-actions { display: flex; align-items: center; gap: 12px; }
 .user-status { color: #397455; background: #edf7f0; border-radius: 20px; padding: 5px 10px; font-size: 12px; font-weight: 700; }
 .user-status-inactive { color: #a13d39; background: #fcebea; }
-.status-button, .retry-button { border: 1px solid #e8dfd9; border-radius: 8px; padding: 9px 12px; color: #805047; background: #fff; font-weight: 700; font-size: 13px; }
-.status-button:hover, .retry-button:hover { background: #fbf3ef; }
-.status-button:disabled { opacity: .6; cursor: wait; }
+.retry-button { border: 1px solid #e8dfd9; border-radius: 8px; padding: 9px 12px; color: #805047; background: #fff; font-weight: 700; font-size: 13px; }
+.retry-button:hover { background: #fbf3ef; }
 .users-main { max-width: 1200px; }
 .users-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-bottom: 16px; }
 .create-user-link { flex-shrink: 0; padding: 13px 18px; border-radius: 8px; background: #245fa6; color: #fff; font-size: 14px; font-weight: 700; text-decoration: none; }
@@ -202,7 +191,6 @@ form input::placeholder { color: #b9afaa; }
   .mobile-brand .brand-mark span { color: #bd796e; }
   .dashboard-main { padding-top: 60px; }
   .user-form { padding: 8px 20px 24px; }
-  .user-row { flex-wrap: wrap; }
   .users-heading, .pagination { flex-wrap: wrap; }
   .grid-scroll { max-height: 55vh; }
 }
