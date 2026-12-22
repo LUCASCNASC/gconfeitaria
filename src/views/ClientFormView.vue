@@ -78,6 +78,7 @@ function resetForm() {
 }
 
 async function load() {
+  // Ignore responses from earlier routes or overlapping reloads.
   const version = ++loadVersion
   loading.value = true
   ready.value = false
@@ -132,6 +133,7 @@ function formatPersonalInput(event, field) {
   form[field] = formatted
   input.value = formatted
   if (position === null || formatted === original) return
+  // Keep the caret after the same digit when formatting inserts punctuation.
   const digitsBefore = original.slice(0, position).replace(/\D/g, '').length
   let newPosition = 0
   let seen = 0
@@ -149,6 +151,7 @@ function nextStep() {
 function removeAddress(index) {
   if (form.addresses.length <= 1) return
   const [removed] = form.addresses.splice(index, 1)
+  // Stop address-specific work before removing its state.
   controllers.get(removed.key)?.abort()
   controllers.delete(removed.key)
   delete lookups[removed.key]
@@ -156,6 +159,7 @@ function removeAddress(index) {
 }
 
 async function lookupCep(address) {
+  // Only the latest CEP lookup for this address should remain active.
   controllers.get(address.key)?.abort()
   controllers.delete(address.key)
   delete lookups[address.key]
@@ -174,11 +178,13 @@ async function lookupCep(address) {
     if (!response.ok) throw new Error('Não foi possível consultar o CEP. Preencha o endereço manualmente.')
     const data = await response.json()
     if (data.erro) throw new Error('CEP não encontrado. Confira-o ou preencha o endereço manualmente.')
+    // Avoid overwriting fields the user changed while the request was in flight.
     if (controller.signal.aborted || address.cep.replace(/\D/g, '') !== cep) return
     if (typeof data.localidade !== 'string' || typeof data.uf !== 'string') throw new Error('Resposta de CEP inválida. Preencha o endereço manualmente.')
     applyCepAddress(address, data, initialAddress)
     lookups[address.key] = { loading: false, error: '' }
   } catch (lookupError) {
+    // Aborted requests are intentional; only report timeouts and real failures.
     if (timedOut && controllers.get(address.key) === controller) {
       lookups[address.key] = { loading: false, error: 'A consulta de CEP demorou demais. Preencha o endereço manualmente.' }
     } else if (!controller.signal.aborted) {
@@ -198,6 +204,7 @@ function payload() {
     return result
   })
   if (!editing.value || form.marketing_consent !== (initialMarketingConsent.value === true)) {
+    // Omit unchanged consent on edit so the API preserves the stored value.
     data.marketing_consent = form.marketing_consent
   }
   return data
@@ -212,6 +219,7 @@ async function save() {
   validation.addresses = form.addresses.map(addressErrors)
   if (validation.addresses.some((errors) => Object.keys(errors).length)) return
   if (lookupPending.value) {
+    // Do not save an address while its CEP lookup may still update the form.
     error.value = 'Aguarde a conclusão da consulta de CEP.'
     return
   }
@@ -253,6 +261,7 @@ async function deleteClient() {
 
 watch(() => [route.name, route.params.id], load, { immediate: true })
 onBeforeUnmount(() => {
+  // Invalidate pending responses and cancel outstanding address lookups.
   loadVersion++
   for (const controller of controllers.values()) controller.abort()
 })

@@ -122,6 +122,7 @@ async function validateReferences(db, fields) {
 
 async function checkCpf(db, cpf, id) {
   if (cpf == null) return
+  // Serialize writes so concurrent requests cannot register the same active CPF.
   await db.query('LOCK TABLE clients IN SHARE ROW EXCLUSIVE MODE')
   const result = await db.query(
     "SELECT 1 FROM clients WHERE deleted_at IS NULL AND regexp_replace(cpf, '[^0-9]', '', 'g') = $1 AND ($2::bigint IS NULL OR id <> $2::bigint) LIMIT 1",
@@ -134,6 +135,7 @@ async function replaceAddresses(db, clientId, addresses) {
   const previous = await db.query('SELECT id FROM address WHERE client_id = $1 AND deleted_at IS NULL FOR UPDATE', [clientId])
   const existing = new Set(previous.rows.map((row) => row.id))
   const keep = addresses.filter((address) => address.id).map((address) => address.id)
+  // Only accept address IDs already owned by this client; omitted addresses are soft-deleted.
   if (keep.some((id) => !existing.has(id))) throw new ClientError(400, 'Endereço inexistente ou não pertence ao cliente.')
   await db.query('UPDATE address SET deleted_at = NOW(), updated_at = NOW() WHERE client_id = $1 AND deleted_at IS NULL AND NOT (id = ANY($2::bigint[]))', [clientId, keep])
   for (const address of addresses) {
@@ -232,6 +234,7 @@ export function createClientsRouter(pool) {
       if (!validId(req.params.id)) throw new ClientError(400, 'ID inválido.')
       const { fields, addresses, marketingConsent } = parseInput(req.body, true)
       const client = await transaction(pool, async (db) => {
+        // A missing field means "leave unchanged"; only supplied sections are updated.
         if (fields.cpf != null) await checkCpf(db, fields.cpf, req.params.id)
         const current = await db.query('SELECT id FROM clients WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [req.params.id])
         if (!current.rows.length) throw new ClientError(404, 'Cliente não encontrado.')

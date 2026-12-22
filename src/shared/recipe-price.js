@@ -12,6 +12,7 @@ export function ingredientCents(price, quantity, conversionFactor) {
   const normalizedFactor = normalizeQuantity(conversionFactor)
   if (!normalized || typeof price !== 'string' || !/^\d{1,8}\.\d{2}$/.test(price) ||
       !normalizedFactor) return null
+  // Integer arithmetic rounds each ingredient line to cents without floating-point drift.
   const cents = BigInt(price.replace('.', ''))
   const thousandths = BigInt(normalized.replace('.', ''))
   const denominator = BigInt(normalizedFactor.replace('.', ''))
@@ -32,6 +33,7 @@ export function normalizeMarkup(value) {
 export function saleCents(costCents, markup) {
   const normalized = normalizeMarkup(markup)
   if (costCents === null || !normalized) return null
+  // Markup is stored as hundredths of a percent, so 10000 represents 100%.
   const basisPoints = BigInt(normalized.replace('.', ''))
   return (costCents * (10000n + basisPoints) * 2n + 10000n) / 20000n
 }

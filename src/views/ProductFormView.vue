@@ -39,6 +39,7 @@ const recipeTotal = computed(() => {
   }
   return formatCents(total).replace('.', ',')
 })
+// Keep manual cost only for products that have never had a recipe.
 const displayedCost = computed(() => form.ingredients.length ? (recipeTotal.value ?? '') : (hadComposition.value ? '' : form.cost_price))
 const displayedSalePrice = computed(() => {
   if (!/^\d+[.,]\d{2}$/.test(displayedCost.value)) return ''
@@ -103,6 +104,7 @@ async function load() {
       request('/api/ingredients'),
       editing.value ? request(`/api/products/${encodeURIComponent(route.params.id)}`) : Promise.resolve(null),
     ])
+    // Ignore results from an earlier route load if navigation happened while requests were pending.
     if (version !== loadVersion) return
     menus.value = menuResult.menus
     categories.value = categoryResult.categories
@@ -201,6 +203,7 @@ async function selectPhoto(event) {
     } catch {
       throw new Error('A foto não é uma imagem válida. Selecione outro arquivo.')
     }
+    // A newer selection or removal invalidates this asynchronous file read.
     if (version !== photoReadVersion) return
     photoRevision.value++
     photo.value = data

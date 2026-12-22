@@ -25,6 +25,7 @@ async function loadItems() {
   error.value = ''
   try {
     const result = await request(props.config.api)
+    // Do not let an older request overwrite data for the current catalog.
     if (version === loadVersion) items.value = result[props.config.collection]
   } catch (loadError) {
     if (version === loadVersion) error.value = loadError.message

@@ -11,6 +11,7 @@ const isIos = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
 
 function onBeforeInstall(event) {
   if (!window.matchMedia('(max-width: 760px)').matches) return
+  // Suppress the browser's default prompt so the app can offer its own install action.
   event.preventDefault()
   deferredPrompt.value = event
 }
@@ -30,6 +31,7 @@ onUnmounted(() => {
 async function install() {
   error.value = ''
   if (isIos) {
+    // iOS does not expose beforeinstallprompt, so show the manual home-screen steps.
     instructions.value = !instructions.value
     return
   }

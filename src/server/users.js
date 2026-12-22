@@ -188,6 +188,7 @@ export function createUsersRouter(pool, fingerprintPassword) {
         [passwordHash, req.params.id, ownUser],
       )
       if (!result.rows[0]) return res.status(404).json({ error: 'Usuário não encontrado ou inativo.' })
+      // Keep the current session valid after the user changes their own password.
       if (ownUser) req.session.passwordFingerprint = fingerprintPassword(passwordHash)
       res.status(204).end()
     } catch (error) {

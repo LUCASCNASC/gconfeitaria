@@ -4,6 +4,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 export function useUnsavedChanges(snapshot, { isBusy = () => false, onBusy = () => {} } = {}) {
   const dialog = ref(null)
   const baseline = ref(snapshot())
+  // Compare serialized form state so nested edits also trigger the leave guard.
   const dirty = () => snapshot() !== baseline.value
 
   function beforeUnload(event) {

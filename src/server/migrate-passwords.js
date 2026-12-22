@@ -5,12 +5,14 @@ export const passwordMigration = 'passwords-scrypt-v1'
 export async function migratePasswords(client, { expectedCount } = {}) {
   await client.query('BEGIN')
   try {
+    // Prevent password changes while the migration validates and converts every account.
     await client.query('LOCK TABLE users IN ACCESS EXCLUSIVE MODE')
     await client.query(`CREATE TABLE IF NOT EXISTS gconfeitaria_migrations (
       name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT NOW()
     )`)
     const existing = await client.query('SELECT 1 FROM gconfeitaria_migrations WHERE name = $1', [passwordMigration])
     const users = await client.query('SELECT id, password FROM users ORDER BY id')
+    // Abort if the confirmed migration scope changed after the operator's preview.
     if (expectedCount !== undefined && users.rows.filter((user) => !isProtectedPassword(user.password)).length !== expectedCount) {
       throw new Error('A quantidade de senhas a migrar mudou; migração cancelada.')
     }

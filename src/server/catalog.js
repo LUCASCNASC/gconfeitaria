@@ -33,6 +33,7 @@ export function createCatalogRouter(pool, { table, singular, plural, subject, no
     const db = await pool.connect()
     try {
       await db.query('BEGIN')
+      // Serialize catalog writes while checking names and linked records.
       await db.query(`LOCK TABLE ${table} IN SHARE ROW EXCLUSIVE MODE`)
       const result = await operation(db)
       await db.query('COMMIT')
@@ -46,6 +47,7 @@ export function createCatalogRouter(pool, { table, singular, plural, subject, no
   }
 
   async function checkName(db, name, id) {
+    // The C collation keeps uniqueness case-sensitive, matching the catalog policy.
     const existing = await db.query(
       `SELECT 1 FROM ${table} WHERE name COLLATE "C" = $1 COLLATE "C" AND deleted_at IS NULL AND ($2::bigint IS NULL OR id <> $2) LIMIT 1`,
       [name, id],

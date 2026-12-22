@@ -60,6 +60,7 @@ export function createApp({ pool, sessionStore, sessionSecret, allowedOrigins = 
   }
   const fingerprintPassword = (hash) => createHmac('sha256', sessionSecret).update(hash).digest('base64url')
   const validSession = (req, user) => {
+    // Binding sessions to the password hash revokes them after a password change.
     if (!user || typeof req.session.passwordFingerprint !== 'string') return false
     const actual = Buffer.from(req.session.passwordFingerprint)
     const expected = Buffer.from(fingerprintPassword(user.password))
@@ -142,6 +143,7 @@ export function createApp({ pool, sessionStore, sessionSecret, allowedOrigins = 
         [username],
       )
       const user = result.rows[0]
+      // Verify a dummy hash for unknown usernames to reduce login timing differences.
       const passwordMatches = await verifyPassword(password, user?.password ?? await dummyPasswordHash)
 
       if (!user || !passwordMatches) {
@@ -151,6 +153,7 @@ export function createApp({ pool, sessionStore, sessionSecret, allowedOrigins = 
         return res.status(403).json({ error: 'Este usuário está inativo. Entre em contato com o administrador.' })
       }
 
+      // Rotate the session identifier after authentication to prevent session fixation.
       await regenerateSession(req)
       req.session.userId = user.id
       req.session.passwordFingerprint = fingerprintPassword(user.password)

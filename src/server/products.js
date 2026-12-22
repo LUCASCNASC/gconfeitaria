@@ -85,6 +85,7 @@ async function validateReferences(db, data) {
 }
 
 async function readProducts(db, id) {
+  // Calculate recipe costs in integer cents so rounding is consistent across the API.
   const result = await db.query(
     `SELECT p.id::text AS id, p.name, p.code, p.description,
        ROUND(div(cost.cents * (10000 + p.markup * 100) * 2 + 10000, 20000) / 100, 2)::text AS sale_price,
@@ -131,6 +132,7 @@ async function readProducts(db, id) {
 
 async function replaceIngredients(db, productId, ingredients) {
   if (ingredients === undefined) {
+    // Omitted recipes are preserved, but inactive or deleted items must be resolved first.
     const current = await db.query(
       `SELECT i.is_active, i.deleted_at FROM product_ingredients pi
        JOIN ingredients i ON i.id = pi.ingredient_id WHERE pi.product_id = $1 ORDER BY i.id FOR SHARE OF i`, [productId],
@@ -166,6 +168,7 @@ async function replaceIngredients(db, productId, ingredients) {
 }
 
 async function replacePhoto(db, productId, photo) {
+  // Undefined preserves the current photo; null explicitly removes it.
   if (photo === undefined) return
   await db.query('UPDATE file_product SET deleted_at = NOW() WHERE id = (SELECT id_file FROM products WHERE id = $1) AND id_product = $1 AND deleted_at IS NULL', [productId])
   let photoId = null

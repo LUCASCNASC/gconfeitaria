@@ -47,6 +47,7 @@ function setPage(nextPage) {
 }
 
 function setWidth(column, width) {
+  // Apply the same bounds to pointer and keyboard resizing.
   column.width = Math.max(100, Math.min(700, Math.round(width)))
 }
 
@@ -54,6 +55,7 @@ function startResize(event, column) {
   if (event.button !== 0) return
   event.preventDefault()
   resizing = { column, startX: event.clientX, startWidth: column.width }
+  // Keep receiving pointer movement even after it leaves the resize handle.
   event.currentTarget.setPointerCapture(event.pointerId)
 }
 

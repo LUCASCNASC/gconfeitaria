@@ -47,6 +47,7 @@ async function signOut() {
   signingOut.value = true
   try {
     closeMenu()
+    // Keep the session active if the user cancels logout to review pending edits.
     if (unsavedChanges && !await unsavedChanges.confirmLeave()) return
     await logout()
     unsavedChanges?.markSaved()

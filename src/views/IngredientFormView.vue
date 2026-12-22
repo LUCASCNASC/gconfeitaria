@@ -55,6 +55,7 @@ async function load() {
       request('/api/measurement-units'),
       editing.value ? request(`/api/ingredients/${encodeURIComponent(route.params.id)}`) : Promise.resolve(null),
     ])
+    // Discard results from an earlier route load after navigation.
     if (version !== loadVersion) return
     brands.value = brandResult.brands
     units.value = unitResult.measurement_units
@@ -67,6 +68,7 @@ async function load() {
         cost_price: ingredient.cost_price === null ? '' : ingredient.cost_price.replace('.', ','),
         conversion_factor: ingredient.conversion_factor ?? '', recipe_measurement_unit_id: ingredient.recipe_measurement_unit_id ?? '',
         measurement_unit_id: ingredient.measurement_unit_id, brand_ids: ingredient.brands.map((brand) => brand.id) })
+      // Keep linked but unavailable choices visible so users can replace or remove them explicitly.
       unavailableBrands.value = ingredient.brands.filter((brand) => !brands.value.some((option) => option.id === brand.id))
         .map((brand) => ({ ...brand, unavailable: true }))
       if (!units.value.some((option) => option.id === ingredient.measurement_unit_id)) {
@@ -122,6 +124,7 @@ async function save(confirmInactivation = false) {
     await router.push(listLocation.value)
   } catch (saveError) {
     if (saveError.code === 'confirm_inactivation') {
+      // The server returns linked recipes and requires an explicit confirmed retry.
       relatedRecipes.value = saveError.recipes
       inactivationDialog.value?.showModal()
     } else error.value = saveError.message

@@ -159,6 +159,7 @@ export function createIngredientsRouter(pool) {
         if (!current.rows.length) throw new IngredientError(404, 'Ingrediente não encontrado.')
         const recipes = await ingredientRecipes(db, req.params.id)
         if (recipes.length) {
+          // Keep recipe inputs stable while allowing price and factor updates.
           if (current.rows[0].measurement_unit_id !== data.measurement_unit_id || data.cost_price === null) {
             throw new IngredientError(409, 'Não é possível alterar a unidade ou remover o preço de um ingrediente usado em receitas.', recipes, 'ingredient_in_use')
           }
@@ -195,6 +196,7 @@ export function createIngredientsRouter(pool) {
       await transaction(pool, async (db) => {
         const current = await db.query('SELECT id FROM ingredients WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [req.params.id])
         if (!current.rows.length) throw new IngredientError(404, 'Ingrediente não encontrado.')
+        // Deleted products still retain ingredient links and therefore block deletion.
         const recipes = await ingredientRecipes(db, req.params.id, true)
         if (recipes.length) throw new IngredientError(409, 'Este ingrediente não pode ser excluído porque está vinculado a produtos, inclusive excluídos. Remova os vínculos quando possível.', recipes, 'ingredient_in_use')
         await db.query('UPDATE ingredients SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING id', [req.params.id])

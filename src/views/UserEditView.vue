@@ -40,6 +40,7 @@ async function loadUser() {
   Object.assign(passwordForm, { password: '', confirm_password: '' })
   try {
     const result = await request(`/api/users/${encodeURIComponent(id)}`)
+    // Ignore stale responses if the user navigates to another account before this request finishes.
     if (version !== loadVersion) return
     user.value = result.user
     if (!ownAccount.value) {
@@ -77,6 +78,7 @@ async function saveUser() {
   try {
     const path = `/api/users/${encodeURIComponent(route.params.id)}`
     if (ownAccount.value) {
+      // Self-service can change only the password; profile fields remain admin-managed.
       await request(`${path}/password`, { method: 'PATCH', body: JSON.stringify(passwordForm) })
       Object.assign(passwordForm, { password: '', confirm_password: '' })
       userNotice.value = 'Senha alterada com sucesso.'

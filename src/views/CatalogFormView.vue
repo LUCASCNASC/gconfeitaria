@@ -38,6 +38,7 @@ async function load() {
   try {
     if (editing.value) {
       const result = await request(`${props.config.api}/${encodeURIComponent(route.params.id)}`)
+      // Ignore stale responses when the route or catalog configuration changes mid-request.
       if (version !== loadVersion) return
       const item = result[props.config.key]
       Object.assign(form, { name: item.name, description: item.description ?? '', is_active: item.is_active })

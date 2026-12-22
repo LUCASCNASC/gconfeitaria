@@ -1,4 +1,5 @@
 export function formatPriceInput(value) {
+  // Treat typed digits as cents, then insert the decimal separator for display.
   const digits = value.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
   if (!digits) return ''
   const padded = digits.padStart(3, '0')
@@ -6,6 +7,7 @@ export function formatPriceInput(value) {
 }
 
 export function updatePrice(form, field, input) {
+  // Restore the caret by digit position after the formatted value changes length.
   const digitsAfterCursor = input.value.slice(input.selectionStart).replace(/\D/g, '').length
   const formatted = formatPriceInput(input.value)
   let cursor = formatted.length

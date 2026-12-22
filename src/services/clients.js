@@ -23,6 +23,7 @@ export function formatTelephone(value) {
 }
 
 export function applyCepAddress(address, data, initial) {
+  // Fill only fields the user has not changed since the lookup began.
   for (const [field, source] of Object.entries({
     city: 'localidade', state: 'uf', street: 'logradouro',
     neighborhood: 'bairro', complement: 'complemento',
