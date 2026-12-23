@@ -6,6 +6,7 @@ As senhas são armazenadas como hashes scrypt. O backend usa sessões persistida
 
 Os comandos `db:init` e `user:create` foram preservados para a versão antiga e seus arquivos estão em `legacy/`. Eles esperam `password_hash` e não são compatíveis com o banco atual, que possui `password`: não os execute no banco atual. Para preparar um banco novo e vazio, use `db:prepare-empty`.
 
+
 ## Organização do projeto
 
 - `src/views/`, `src/components/` e `src/composables/`: telas e componentes Vue.
